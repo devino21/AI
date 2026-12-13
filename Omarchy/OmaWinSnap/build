@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+hash=$(awk '$2 == "GIT_COMMIT_HASH" {gsub(/"/, "", $3); print $3}' /usr/include/hyprland/src/version.h)
+[[ $hash =~ ^[0-9a-f]{40}$ ]] || exit 1
+mkdir -p build-out
+output="build-out/$hash.so"
+tmp=$(mktemp build-out/.build.XXXXXX)
+trap 'rm -f "$tmp"' EXIT
+read -ra cflags <<< "$(pkg-config --cflags hyprland)"
+g++ -std=c++26 -O2 -fno-gnu-unique -shared -fPIC "${cflags[@]}" snap.cpp -o "$tmp"
+chmod 600 "$tmp"
+mv -f "$tmp" "$output"
+printf 'Built %s\n' "$output"

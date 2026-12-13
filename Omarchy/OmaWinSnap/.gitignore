@@ -1,0 +1,6 @@
+/build-out/
+/build.log
+/disabled
+/test-zones
+*.o
+*.so

@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+hash=${HYPRLAND_INSTANCE_SIGNATURE%%_*}
+[[ $hash =~ ^[0-9a-f]{40}$ ]] || { echo 'Run from your Hyprland session.' >&2; exit 1; }
+binary=build-out/$hash.so
+loaded() { hyprctl -j plugin list | jq -e 'any(.[]; .name=="OmaWinSnap")' >/dev/null; }
+reload() {
+    hyprctl reload >/dev/null
+    sleep .35
+    local errors
+    errors=$(hyprctl configerrors)
+    if [[ -n $errors ]]; then printf '%s\n' "$errors" >&2; return 1; fi
+}
+build_here() {
+    if ! ./build >build.log 2>&1 || [[ ! -f $binary ]]; then
+        echo "Build failed or installed headers differ from your session. See $PWD/build.log" >&2
+        return 1
+    fi
+}
+case "${1:-status}" in
+    status) ;;
+    off)
+        touch disabled
+        reload
+        if loaded; then echo 'Plugin still loaded' >&2; exit 1; fi ;;
+    on|rebuild)
+        if [[ $1 == rebuild || ! -f $binary ]]; then build_here; fi
+        if [[ $1 == rebuild ]] && loaded; then touch disabled; reload; fi
+        rm -f disabled
+        reload
+        if ! loaded; then echo 'Plugin failed to load' >&2; exit 1; fi ;;
+    auto)
+        [[ -e disabled ]] && exit 0
+        if ! build_here || ! reload || ! loaded; then
+            notify-send 'OmaWinSnap is inactive' 'Check ~/.config/hypr/OmaWinSnap/build.log after the Hyprland update.'
+            exit 1
+        fi ;;
+    *) echo 'Usage: control [status|off|on|rebuild]' >&2; exit 2 ;;
+esac
+if loaded; then echo 'OmaWinSnap is on'; else echo 'OmaWinSnap is off'; fi

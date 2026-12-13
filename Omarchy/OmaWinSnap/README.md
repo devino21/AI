@@ -2,20 +2,32 @@
 
 Drag a floating window freely. Hold **Super** (the Windows key) when you want it to snap. OmaWinSnap is a native Hyprland plugin with edge previews, a layout picker and drag-to-restore.
 
-## How it works
+![A title-bar drag reaches the left edge. The preview appears, disappears, and returns. The window snaps left, then restores when pulled away.](docs/snap-and-restore.gif)
 
-Start a title-bar drag and hold Super, or hold Super from the start and left-drag anywhere inside the window. Move the pointer to a target and **release the mouse first**. Release Super first to cancel and keep dragging.
+## Try your first snap
 
-| Pointer position | Result |
+1. Drag a floating window by its title bar. You can also hold **Super** from the start and left-drag anywhere inside the window.
+2. With **Super** held, move the pointer to an edge or corner. The blue outline shows where the window will land.
+3. **Release the mouse first** to snap. **Release Super first** to cancel the preview and keep dragging.
+
+Pull a snapped window away to restore its previous size.
+
+### Edges and corners
+
+| Hold Super to preview | Release the mouse to snap |
 | --- | --- |
-| Left or right edge | Fill that half of the screen |
-| Any corner | Fill that quarter |
-| Top edge | Maximize with the desktop bar visible |
-| Top center, then down onto a pane | Fill the selected area of a layout |
+| ![The pointer at the left edge previews the left half](docs/preview.png) | ![The window fills the left half below the desktop bar](docs/half.png) |
+| **Left or right edge** | Fill that half of the screen |
+| ![The pointer at the upper-left corner previews one quarter](docs/corner-preview.png) | ![The window fills the upper-left quarter](docs/quarter.png) |
+| **Any corner** | Fill that quarter of the screen |
 
-![The layout picker previews the middle third of a screen](docs/layout-picker.png)
+### Top edge and layout picker
 
-The six layouts offer halves, two unequal splits, thirds, a half next to two quarters, and four quarters. Each drop places one window. Pull a snapped window away to restore its previous size.
+Release at the **top edge** to maximize while keeping the desktop bar visible. For more choices, touch the **top center**, then drag down into a small pane while still holding Super and the mouse button.
+
+![The highlighted middle pane in the fourth layout previews the center third of the desktop](docs/layout-picker.png)
+
+Here the middle pane of the fourth layout selects the center third. The six diagrams offer halves, two unequal splits, thirds, a half next to two quarters, and four quarters. Each drop places one window.
 
 On multiple monitors the preview follows the pointer, even at shared edges. Keep dragging through an edge to cross to the next screen. Existing shortcuts, tiled windows and right-button resizing keep their usual behavior.
 

@@ -1,0 +1,34 @@
+<RCC>
+    <qresource prefix="/">
+        <file alias="qtquickcontrols2.conf">qtquickcontrols2.conf</file>
+        <file alias="AppHeader.qml">AppHeader.qml</file>
+        <file alias="AppFooter.qml">AppFooter.qml</file>
+        <file alias="SourceRow.qml">SourceRow.qml</file>
+        <file alias="AwakePage.qml">AwakePage.qml</file>
+        <file alias="Main.qml">Main.qml</file>
+        <file alias="Toggle.qml">Toggle.qml</file>
+        <file alias="art/balanced.png">../share/art/balanced.png</file>
+        <file alias="art/custom.png">../share/art/custom.png</file>
+        <file alias="art/high-performance.png">../share/art/high-performance.png</file>
+        <file alias="art/power-saver.png">../share/art/power-saver.png</file>
+        <file alias="glyphs.js">glyphs.js</file>
+        <file alias="ui.js">ui.js</file>
+        <file alias="Icon.qml">Icon.qml</file>
+        <file alias="Pill.qml">Pill.qml</file>
+        <file alias="Callout.qml">Callout.qml</file>
+        <file alias="Timeline.qml">Timeline.qml</file>
+        <file alias="PlanTile.qml">PlanTile.qml</file>
+        <file alias="Choices.qml">Choices.qml</file>
+        <file alias="SettingCombo.qml">SettingCombo.qml</file>
+        <file alias="PlansPage.qml">PlansPage.qml</file>
+        <file alias="PlanSettingsPage.qml">PlanSettingsPage.qml</file>
+        <file alias="SystemPage.qml">SystemPage.qml</file>
+        <file alias="omapower.svg">../share/omapower.svg</file>
+        <file alias="i18n/en.json">i18n/en.json</file>
+        <file alias="plugin/manifest.json">../plugin/manifest.json</file>
+        <file alias="plugin/Service.qml">../plugin/Service.qml</file>
+        <file alias="plugin/IdleModel.js">../plugin/IdleModel.js</file>
+        <file alias="plugin/OmaModel.js">../plugin/OmaModel.js</file>
+        <file alias="plugin/LICENSE.power-saving">../plugin/LICENSE.power-saving</file>
+    </qresource>
+</RCC>

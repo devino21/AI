@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=OmaPower
+Comment=Switch power plans automatically and manage screen, lock and sleep timers
+Exec=omapower
+Icon=omapower
+Terminal=false
+Categories=Settings;HardwareSettings;
+Keywords=power;sleep;suspend;hibernate;lock;screensaver;battery;lid;awake;performance;
+StartupWMClass=omapower

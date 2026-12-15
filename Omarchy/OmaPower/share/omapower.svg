@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>OmaPower</title>
+  <desc>A lightning bolt striking through the gap of a power symbol, in Tokyo Night colors: a dark disk, an electric blue ring open at the top, a yellow-to-orange bolt with a lit facet, and a few sparks, each piece with a hard shadow.</desc>
+  <defs>
+    <radialGradient id="disk" cx="0.5" cy="0.42" r="0.6">
+      <stop stop-color="#2a2f45"/>
+      <stop offset="1" stop-color="#16161e"/>
+    </radialGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#7dcfff"/>
+      <stop offset="1" stop-color="#7aa2f7"/>
+    </linearGradient>
+    <linearGradient id="bolt" x1="0.3" y1="0" x2="0.6" y2="1">
+      <stop stop-color="#ffe082"/>
+      <stop offset="0.55" stop-color="#ffc552"/>
+      <stop offset="1" stop-color="#ff9e64"/>
+    </linearGradient>
+  </defs>
+
+  <!-- The disk; one hard shadow, as Omarchy's own icons. -->
+  <circle cx="256" cy="264" r="204" fill="#0e0e14"/>
+  <circle cx="256" cy="256" r="204" fill="url(#disk)" stroke="#414868" stroke-width="4"/>
+
+  <!-- The power symbol's ring, open at the top where the bolt comes through. -->
+  <path d="M345 113.5A168 168 0 1 1 167 113.5" fill="none" stroke="#0e0e14" stroke-width="26" stroke-linecap="round" transform="translate(0 6)"/>
+  <path d="M345 113.5A168 168 0 1 1 167 113.5" fill="none" stroke="url(#ring)" stroke-width="26" stroke-linecap="round"/>
+
+  <!-- The bolt, its shadow, and the lit upper facet. -->
+  <g transform="translate(256 256) scale(0.9) translate(-256 -256)">
+    <path d="M273 58L99 298H252L233 454L413 214H260Z" fill="#0e0e14" stroke="#0e0e14" stroke-width="14" stroke-linejoin="round" transform="translate(0 12)"/>
+    <path d="M273 58L99 298H252L233 454L413 214H260Z" fill="url(#bolt)" stroke="url(#bolt)" stroke-width="14" stroke-linejoin="round"/>
+    <path d="M273 58L99 298H252L260 214Z" fill="#ffffff" opacity="0.28"/>
+  </g>
+
+  <!-- Sparks, in the space the bolt leaves inside the ring. -->
+  <g fill="#7dcfff">
+    <path d="M150 177Q150 195 168 195Q150 195 150 213Q150 195 132 195Q150 195 150 177Z"/>
+    <path d="M348 312Q348 330 366 330Q348 330 348 348Q348 330 330 330Q348 330 348 312Z"/>
+    <path d="M334 128Q334 140 346 140Q334 140 334 152Q334 140 322 140Q334 140 334 128Z" opacity="0.8"/>
+  </g>
+</svg>

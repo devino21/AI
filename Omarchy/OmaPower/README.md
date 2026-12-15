@@ -4,10 +4,11 @@ OmaPower manages power plans for [Omarchy](https://omarchy.org). Compare plans,
 choose one for each power source and see when the screensaver, lock, display and
 sleep timers take effect. Each machine keeps its own settings.
 
-![Enable Auto-switch, save the assignments, then unplug to switch to Power saver and reconnect to return to High performance.](docs/auto-switch.gif)
+![Tour of Plans, Plan settings, System and Awake, followed by automatic switching between High performance and Power saver.](docs/auto-switch.gif)
 
-The demo uses a simulated laptop. A new installation starts on **Balanced**
-with automatic switching off.
+The demo uses a simulated laptop and sample app requests. It visits all four
+tabs, then shows how unplugging and reconnecting the charger changes the active
+plan. New installations start on **Balanced** with automatic switching off.
 
 | Plans | Plan settings |
 | --- | --- |

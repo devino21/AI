@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "omawindock.dock",
+  "name": "OmaWinDock",
+  "version": "1.1.0",
+  "author": "OmaWinDock",
+  "license": "MIT",
+  "omarchy": {
+    "clonedFrom": "omarchy.dock"
+  },
+  "description": "Omarchy's dock with the Windows 11 taskbar's touches: a blue line under open apps, live window previews on hover, flashing for apps that need attention and click to minimize. Replaces omarchy.dock.",
+  "kinds": [
+    "service"
+  ],
+  "entryPoints": {
+    "service": "Dock.qml"
+  }
+}

@@ -1,0 +1,17 @@
+#!/bin/bash
+set -euo pipefail
+
+# The source can live on a network share, which brings two problems: a CIFS
+# mount (file_mode=0644) can't hold executables, and its cached file times can
+# make `make` miss a file edited a moment ago. So the build works from a local
+# mirror, refreshed by content: a changed file arrives with a new local time,
+# an unchanged one keeps its old one, and make rebuilds exactly what changed.
+# OMAWINDOCK_BUILD_DIR moves both.
+root="$(cd "$(dirname "$0")/.." && pwd)"
+base="${OMAWINDOCK_BUILD_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/omawindock}"
+mirror="$base/source"
+build="$base/build"
+mkdir -p "$mirror"
+rsync -r --checksum --delete --exclude .git --exclude /build "$root/" "$mirror/"
+cmake -S "$mirror" -B "$build" -DCMAKE_BUILD_TYPE=Release >/dev/null
+cmake --build "$build" -j"$(nproc)"

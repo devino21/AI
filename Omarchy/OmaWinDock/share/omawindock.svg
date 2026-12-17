@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2E3D5C"/>
+      <stop offset="1" stop-color="#111726"/>
+    </linearGradient>
+    <linearGradient id="blue" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#60CDFF"/>
+      <stop offset="1" stop-color="#0067C0"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="url(#tile)"/>
+  <!-- A window, and its live preview above the dock. -->
+  <rect x="58" y="40" width="140" height="92" rx="12" fill="#FFFFFF" fill-opacity="0.10" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="3"/>
+  <rect x="70" y="56" width="62" height="7" rx="3.5" fill="#FFFFFF" fill-opacity="0.55"/>
+  <rect x="70" y="74" width="116" height="7" rx="3.5" fill="#FFFFFF" fill-opacity="0.22"/>
+  <rect x="70" y="90" width="92" height="7" rx="3.5" fill="#FFFFFF" fill-opacity="0.22"/>
+  <rect x="70" y="106" width="104" height="7" rx="3.5" fill="#FFFFFF" fill-opacity="0.22"/>
+  <!-- The dock's shelf with three apps. -->
+  <rect x="26" y="152" width="204" height="74" rx="20" fill="#FFFFFF" fill-opacity="0.12"/>
+  <rect x="38" y="160" width="56" height="58" rx="12" fill="#FFFFFF" fill-opacity="0.13"/>
+  <rect x="48" y="166" width="36" height="36" rx="9" fill="url(#blue)"/>
+  <rect x="58" y="176" width="16" height="16" rx="3" fill="none" stroke="#FFFFFF" stroke-width="3.5"/>
+  <rect x="110" y="166" width="36" height="36" rx="9" fill="#F7A93B"/>
+  <rect x="172" y="166" width="36" height="36" rx="9" fill="#7AD08A"/>
+  <!-- The line under open apps: long for the one in focus. -->
+  <rect x="54" y="208" width="24" height="5" rx="2.5" fill="#4CC2FF"/>
+  <rect x="123" y="208" width="10" height="5" rx="2.5" fill="#4CC2FF"/>
+</svg>

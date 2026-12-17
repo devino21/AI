@@ -1,0 +1,30 @@
+<RCC>
+    <qresource prefix="/">
+        <file alias="Main.qml">Main.qml</file>
+        <file alias="DockPreview.qml">DockPreview.qml</file>
+        <file alias="SettingRow.qml">SettingRow.qml</file>
+        <file alias="SettingSection.qml">SettingSection.qml</file>
+        <file alias="SettingSwitch.qml">SettingSwitch.qml</file>
+        <file alias="SettingCombo.qml">SettingCombo.qml</file>
+        <file alias="SettingSlider.qml">SettingSlider.qml</file>
+        <file alias="HexColorPicker.qml">HexColorPicker.qml</file>
+        <file alias="ColorButton.qml">ColorButton.qml</file>
+        <file alias="omawindock.svg">../share/omawindock.svg</file>
+        <file alias="i18n/en.json">i18n/en.json</file>
+        <file alias="i18n/da.json">i18n/da.json</file>
+    </qresource>
+    <!-- The dock itself, written out to ~/.config/omarchy/plugins/omawindock.dock;
+         the window also runs its WinDockModel.js for the settings' rules. -->
+    <qresource prefix="/plugin">
+        <file alias="manifest.json">../plugin/manifest.json</file>
+        <file alias="Dock.qml">../plugin/Dock.qml</file>
+        <file alias="DockWindow.qml">../plugin/DockWindow.qml</file>
+        <file alias="PreviewCard.qml">../plugin/PreviewCard.qml</file>
+        <file alias="DockModel.js">../plugin/DockModel.js</file>
+        <file alias="WinDockModel.js">../plugin/WinDockModel.js</file>
+        <file alias="AppGrid.qml">../plugin/AppGrid.qml</file>
+        <file alias="DockMovePreview.qml">../plugin/DockMovePreview.qml</file>
+        <file alias="LICENSE.omarchy">../plugin/LICENSE.omarchy</file>
+        <file alias="i18n/en.json">../plugin/i18n/en.json</file>
+    </qresource>
+</RCC>

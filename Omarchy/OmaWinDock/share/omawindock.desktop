@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=OmaWinDock
+Comment=Windows 11 style dock: a line under open apps, live window previews and taskbar settings
+Comment[da]=Dock i Windows 11-stil: en streg under åbne apps, levende vinduesvisninger og proceslinjeindstillinger
+Exec=omawindock
+Icon=omawindock
+Terminal=false
+Categories=Settings;DesktopSettings;
+Keywords=dock;taskbar;windows;preview;thumbnail;icons;launcher;
+StartupWMClass=omawindock

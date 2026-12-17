@@ -27,7 +27,7 @@ int main(int argc, char *argv[]) {
             return 0;
         }
         if (command == "--version") {
-            puts("OmaBasalt 0.1.0");
+            puts("OmaBasalt 3.0.0");
             return 0;
         }
         if (!QStringList{"status", "start", "stop", "restart"}.contains(command) || args.size() > 2 ||
@@ -43,7 +43,7 @@ int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
     app.setApplicationName("omabasalt");
     app.setApplicationDisplayName("OmaBasalt");
-    app.setApplicationVersion("0.1.0");
+    app.setApplicationVersion("3.0.0");
 
     // Matches the window to omabasalt.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon. The compiled-in copy covers

@@ -40,5 +40,5 @@ install(FILES share/omabasalt.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/appli
 install(FILES share/omabasalt.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
 install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/omabasalt)
 install(PROGRAMS service/omabasalt-server DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(FILES service/options.json service/desk_server.py DESTINATION ${CMAKE_INSTALL_DATADIR}/omabasalt)
+install(FILES service/options.json service/desk_server.py service/components.py DESTINATION ${CMAKE_INSTALL_DATADIR}/omabasalt)
 install(FILES service/omabasalt-restore.service DESTINATION ${CMAKE_INSTALL_DATADIR}/systemd/user)

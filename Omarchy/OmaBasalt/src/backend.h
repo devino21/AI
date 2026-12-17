@@ -15,6 +15,7 @@ class Backend : public QObject {
     Q_PROPERTY(bool dirty READ dirty NOTIFY edited)
     Q_PROPERTY(bool pending READ pending NOTIFY updated)
     Q_PROPERTY(QString action MEMBER action NOTIFY updated)
+    Q_PROPERTY(QString componentMessage MEMBER componentMessage NOTIFY updated)
     Q_PROPERTY(QString error MEMBER error NOTIFY updated)
     Q_PROPERTY(QVariantMap activity MEMBER activity NOTIFY activityChanged)
     Q_PROPERTY(QVariantMap hostNames MEMBER hostNames NOTIFY namesChanged)
@@ -26,7 +27,7 @@ class Backend : public QObject {
     ~Backend() override;
     int textSize = 12;
     QVariantMap stats, schema, options, activity, hostNames;
-    QString action, error;
+    QString action, error, componentMessage;
     bool dirty() const { return options != saved; }
     bool pending() const;
     bool undoable() const { return !past.isEmpty(); }

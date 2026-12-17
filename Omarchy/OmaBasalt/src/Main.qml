@@ -69,8 +69,9 @@ ApplicationWindow {
         toastText = t;
         fade.restart();
     }
+    readonly property bool canStart: !!info.installed && info.runtimeReady !== false
     function mainAction() {
-        if (!busy && info.state && (live || info.installed))
+        if (!busy && info.state && (live || canStart))
             backend.run(live ? "stop" : "start");
     }
     function leaveSettings() {
@@ -155,6 +156,13 @@ ApplicationWindow {
         onActivated: {
             win.configuring = true;
             win.section = 2;
+        }
+    }
+    Shortcut {
+        sequence: "Ctrl+4"
+        onActivated: {
+            win.configuring = true;
+            win.section = 3;
         }
     }
     Shortcut {
@@ -302,6 +310,177 @@ ApplicationWindow {
         }
         HoverHandler {
             cursorShape: Qt.PointingHandCursor
+        }
+    }
+    component RuntimePanel: ColumnLayout {
+        id: panel
+        spacing: 0
+        readonly property bool stopped: ["inactive", "failed"].includes(win.info.state) && !win.busy
+        property string picked: ""
+        readonly property var versions: win.info.versions || []
+        readonly property string choice: versions.includes(picked) ? picked : versions[0] || ""
+        readonly property bool current: choice === win.info.runtime && !!win.info.runtimeReady
+        readonly property bool local: (win.info.runtimes || []).includes(choice)
+        readonly property bool blocked: !local && (win.info.blocked || []).includes(choice)
+        Connections {
+            target: backend
+            function onCompleted(command: string, ok: bool) {
+                if (ok && command === "runtime-check")
+                    panel.picked = "";
+                if (ok && command === "runtime-rollback")
+                    panel.picked = win.info.previous || "";
+            }
+        }
+        RowLayout {
+            Layout.margins: 20
+            spacing: 12
+            ColumnLayout {
+                Layout.fillWidth: true
+                Txt {
+                    text: "Basalt  " + (win.info.runtimeReady ? "v" + win.info.runtime : qsTr("Not installed"))
+                    font.bold: true
+                    font.pixelSize: win.base + 5
+                }
+                Small {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: win.info.target ? qsTr("Latest stable at last check: v%1").arg(win.info.target) :
+                          qsTr("Check GitHub to find stable releases.")
+                }
+            }
+            Btn {
+                text: qsTr("Check GitHub")
+                objectName: "checkRuntime"
+                enabled: !win.busy
+                onClicked: backend.run("runtime-check")
+            }
+        }
+        RowLayout {
+            visible: !!panel.choice
+            Layout.leftMargin: 20
+            Layout.rightMargin: 20
+            Layout.bottomMargin: 16
+            spacing: 12
+            ComboBox {
+                id: releaseBox
+                objectName: "runtimeVersion"
+                Accessible.name: qsTr("Basalt version")
+                Layout.preferredWidth: 162
+                Layout.preferredHeight: 38
+                enabled: !win.busy
+                model: panel.versions
+                currentIndex: panel.versions.indexOf(panel.choice)
+                onActivated: i => panel.picked = panel.versions[i]
+                font.pixelSize: win.base + 2
+                Material.roundedScale: theme.radius
+                background: Rectangle {
+                    color: win.shade
+                    radius: Math.min(4, theme.radius)
+                    border.color: releaseBox.activeFocus ? win.accent : win.edge
+                }
+                contentItem: Txt {
+                    leftPadding: 12
+                    rightPadding: 30
+                    text: releaseBox.displayText
+                }
+            }
+            Btn {
+                objectName: "releaseNotes"
+                text: qsTr("Release notes")
+                ghost: true
+                selected: true
+                onClicked: Qt.openUrlExternally("https://github.com/jesdga95/basalt/releases/tag/v" + panel.choice)
+            }
+            Item { Layout.fillWidth: true }
+            Btn {
+                objectName: "upgradeRuntime"
+                text: panel.current ? (panel.choice === win.info.target ? qsTr("Up to date") : qsTr("Selected")) :
+                      panel.blocked ? qsTr("Unavailable") : panel.local ? qsTr("Use %1").arg(panel.choice) :
+                      qsTr("Install %1").arg(panel.choice)
+                solid: !panel.current && !panel.blocked
+                enabled: panel.stopped && !!panel.choice && !panel.current && !panel.blocked
+                onClicked: backend.run("runtime-install " + panel.choice)
+            }
+        }
+        Small {
+            visible: panel.blocked
+            Layout.fillWidth: true
+            Layout.leftMargin: 20
+            Layout.rightMargin: 20
+            Layout.bottomMargin: 16
+            wrapMode: Text.Wrap
+            text: qsTr("This release needs a Linux x64 archive with a SHA-256 checksum.")
+        }
+        RowLayout {
+            visible: !!win.info.previous
+            Layout.leftMargin: 20
+            Layout.rightMargin: 20
+            Layout.bottomMargin: 16
+            Small {
+                Layout.fillWidth: true
+                text: qsTr("Previous runtime available locally")
+            }
+            Btn {
+                objectName: "rollbackRuntime"
+                text: qsTr("Roll back to %1").arg(win.info.previous || "…")
+                enabled: panel.stopped
+                onClicked: backend.run("runtime-rollback")
+            }
+        }
+        Rule {}
+        Txt {
+            Layout.leftMargin: 20
+            Layout.topMargin: 16
+            text: qsTr("Model for the next session")
+            font.bold: true
+            font.pixelSize: win.base + 4
+        }
+        Repeater {
+            model: ["sc117", "obliteratus"]
+            delegate: RowLayout {
+                required property string modelData
+                Layout.fillWidth: true
+                readonly property bool activePack: win.info.pack === modelData
+                readonly property bool present: (win.info.packs || []).includes(modelData)
+                Layout.leftMargin: 20
+                Layout.rightMargin: 20
+                Layout.preferredHeight: 68
+                spacing: 12
+                Rectangle {
+                    color: activePack && present ? win.good : win.edge
+                    implicitWidth: 8
+                    implicitHeight: 8
+                    radius: 4
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    Txt {
+                        text: modelData === "sc117" ? "SC117   ·   Qwen4-35B-A3B" : "OBLITERATUS   ·   Qwen4-35B-A3B"
+                        font.weight: Font.DemiBold
+                    }
+                    Mono {
+                        text: "NVFP4   /   34.4 GB   /   " + (present ? qsTr("Installed") : qsTr("Not installed"))
+                    }
+                }
+                Btn {
+                    objectName: "pack-" + modelData
+                    Layout.minimumWidth: 114
+                    text: !present ? qsTr("Copy download command") : activePack ? qsTr("Selected") : qsTr("Use model")
+                    selected: activePack && present
+                    enabled: !present || (stopped && !activePack)
+                    onClicked: present ? backend.run("use-" + modelData) : win.copy("omabasalt-server download " + modelData)
+                }
+            }
+        }
+        Rule {}
+        Small {
+            Layout.fillWidth: true
+            Layout.margins: 20
+            wrapMode: Text.Wrap
+            color: backend.componentMessage ? win.accent : win.subtle
+            text: backend.componentMessage || (win.live ? qsTr("Stop the server before switching models or runtimes.") :
+                  qsTr("Install verifies the archive and checks the GPU before switching. Your existing runtime stays available."))
         }
     }
     component Badge: Rectangle {
@@ -541,7 +720,7 @@ ApplicationWindow {
                     font.pixelSize: win.base + 11
                 }
                 Mono {
-                    text: "v0.7.3"
+                    text: "v3.0   /   Basalt " + (win.info.runtimeReady ? win.info.runtime : "—")
                     visible: win.width > 810
                     Layout.topMargin: 5
                 }
@@ -570,7 +749,7 @@ ApplicationWindow {
             }
             Rule {}
             Rectangle {
-                visible: !!backend.error || win.info.installed === false
+                visible: !!backend.error || win.info.installed === false || win.info.runtimeReady === false
                 color: Qt.alpha(win.bad, .10)
                 Layout.fillWidth: true
                 implicitHeight: errors.implicitHeight + 14
@@ -588,7 +767,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
                         maximumLineCount: 3
-                        text: backend.error || qsTr("Model missing or incomplete. Run omabasalt-server download.")
+                        text: backend.error || (win.info.runtimeReady === false ? qsTr("Install Basalt under Settings → Runtime.") : qsTr("Model missing or incomplete. Run %1.").arg("omabasalt-server download " + win.info.pack))
                     }
                     Btn {
                         glyph: "\uf00d"
@@ -645,7 +824,7 @@ ApplicationWindow {
                                     font.letterSpacing: -.6
                                 }
                                 Mono {
-                                    text: "OBLITERATED   /   NVFP4   /   34.4 GB   /   " + win.format(win.current["max-context"] || 65536, 0) + " ctx"
+                                    text: (win.info.pack === "obliteratus" ? "OBLITERATUS" : "SC117") + "   /   NVFP4   /   34.4 GB   /   " + win.format(win.current["max-context"] || 65536, 0) + " ctx"
                                     color: win.subtle
                                     Layout.fillWidth: true
                                 }
@@ -662,7 +841,7 @@ ApplicationWindow {
                                         h: 40
                                         text: win.live ? qsTr("Stop server") : qsTr("Start server")
                                         glyph: win.live ? "\uf04d" : "\uf04b"
-                                        enabled: !win.busy && !!win.info.state && (win.live || !!win.info.installed)
+                                        enabled: !win.busy && !!win.info.state && (win.live || win.canStart)
                                         onClicked: win.mainAction()
                                     }
                                     Btn {
@@ -1033,6 +1212,7 @@ ApplicationWindow {
                                 onClicked: backend.redo()
                             }
                             Btn {
+                                visible: win.section !== 3
                                 text: qsTr("Reset defaults")
                                 onClicked: backend.reset(true)
                             }
@@ -1040,11 +1220,11 @@ ApplicationWindow {
                         RowLayout {
                             spacing: 8
                             Repeater {
-                                model: [qsTr("Engine"), qsTr("Sampling"), qsTr("Service")]
+                                model: [qsTr("Engine"), qsTr("Sampling"), qsTr("Service"), qsTr("Runtime")]
                                 delegate: Btn {
                                     required property int index
                                     required property string modelData
-                                    glyph: ["\uf2db", "\uf1de", "\uf233"][index]
+                                    glyph: ["\uf2db", "\uf1de", "\uf233", "\uf019"][index]
                                     text: modelData
                                     selected: win.section === index
                                     onClicked: win.section = index
@@ -1068,12 +1248,16 @@ ApplicationWindow {
                                 Column {
                                     width: opts.availableWidth
                                     Repeater {
-                                        model: win.groups[win.section]
+                                        model: win.groups[win.section] || []
                                         delegate: SettingRow {
                                             required property var modelData
                                             width: opts.availableWidth
                                             entry: modelData
                                         }
+                                    }
+                                    RuntimePanel {
+                                        visible: win.section === 3
+                                        width: parent.width
                                     }
                                     RowLayout {
                                         visible: win.section === 2
@@ -1108,14 +1292,15 @@ ApplicationWindow {
                             Small {
                                 Layout.fillWidth: true
                                 wrapMode: Text.Wrap
-                                text: win.live ? qsTr("Restart to apply saved changes.") : qsTr("Saved settings apply on the next start.")
+                                text: win.section === 3 ? qsTr("Runtime and model choices apply immediately.") : win.live ? qsTr("Restart to apply saved changes.") : qsTr("Saved settings apply on the next start.")
                             }
                             Btn {
-                                text: qsTr("Cancel")
+                                text: win.section === 3 ? qsTr("Overview") : qsTr("Cancel")
                                 onClicked: win.leaveSettings()
                             }
                             Btn {
                                 objectName: "save"
+                                visible: win.section !== 3
                                 text: qsTr("Save")
                                 solid: !win.live
                                 enabled: backend.dirty
@@ -1123,7 +1308,7 @@ ApplicationWindow {
                             }
                             Btn {
                                 text: qsTr("Save & restart")
-                                visible: win.live
+                                visible: win.live && win.section !== 3
                                 solid: true
                                 enabled: !win.busy && (backend.dirty || backend.pending)
                                 onClicked: win.save(true)
@@ -1446,7 +1631,7 @@ ApplicationWindow {
                 }
             }
             Repeater {
-                model: [["Ctrl + Enter", qsTr("Start or stop")], ["Ctrl + R", qsTr("Restart")], ["Ctrl + O", qsTr("Open chat")], ["Ctrl + 1 / 2 / 3", qsTr("Engine, sampling, service")], ["Ctrl + ,", qsTr("Toggle settings")], ["Ctrl + S", qsTr("Save")], ["Ctrl + Z / Ctrl + Shift + Z", qsTr("Undo or redo")], ["Ctrl + F", qsTr("Filter log")], ["Ctrl + L", qsTr("Toggle full log")], ["Ctrl + M", qsTr("Request history")], ["F1", qsTr("Keyboard shortcuts")], ["Ctrl + Q", qsTr("Quit")]]
+                model: [["Ctrl + Enter", qsTr("Start or stop")], ["Ctrl + R", qsTr("Restart")], ["Ctrl + O", qsTr("Open chat")], ["Ctrl + 1 / 2 / 3 / 4", qsTr("Engine, sampling, service, runtime")], ["Ctrl + ,", qsTr("Toggle settings")], ["Ctrl + S", qsTr("Save")], ["Ctrl + Z / Ctrl + Shift + Z", qsTr("Undo or redo")], ["Ctrl + F", qsTr("Filter log")], ["Ctrl + L", qsTr("Toggle full log")], ["Ctrl + M", qsTr("Request history")], ["F1", qsTr("Keyboard shortcuts")], ["Ctrl + Q", qsTr("Quit")]]
                 delegate: RowLayout {
                     required property var modelData
                     spacing: 18

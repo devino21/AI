@@ -1,4 +1,4 @@
-"""Desktop integration for the managed single-model Basalt 0.7.3 server."""
+"""Desktop integration for the selected Basalt server."""
 
 from collections import deque
 from ipaddress import ip_address, ip_network
@@ -53,7 +53,7 @@ def active_peers(states, slots, peers):
 
 
 def install(network):
-    # Import from the pinned runtime. Keep its files and ordinary CLI untouched.
+    # Import from the selected runtime. Keep its files and ordinary CLI untouched.
     from serve import handler, service
 
     original = handler.make_handler

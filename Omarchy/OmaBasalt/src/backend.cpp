@@ -86,14 +86,31 @@ Backend::Backend(QString path, QString command)
         if (e == QProcess::FailedToStart && error.isEmpty())
             fail(tr("Cannot start %1").arg(program));
     });
+    connect(&control, &QProcess::readyReadStandardOutput, this, [this] {
+        if (!action.startsWith("runtime-") && !action.startsWith("use-"))
+            return;
+        while (control.canReadLine()) {
+            const auto line = QString::fromUtf8(control.readLine()).trimmed();
+            if (!line.isEmpty()) {
+                componentMessage = line;
+                append(line);
+                emit updated();
+            }
+        }
+    });
     connect(&control, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
         const auto cmd = action;
         const bool ok = code == 0 && status == QProcess::NormalExit;
         const QString reply = QString::fromUtf8(control.readAll()).trimmed();
+        const bool component = cmd.startsWith("runtime-") || cmd.startsWith("use-");
         action.clear();
-        if (!ok)
+        if (component && !reply.isEmpty())
+            componentMessage = reply.section('\n', -1);
+        if (component && !ok && !componentMessage.isEmpty())
+            fail(componentMessage);
+        else if (!ok)
             fail(reply.isEmpty() ? tr("Command failed. Check the log.") : reply.section('\n', -1));
-        if (ok && cmd != "restore") {
+        if (ok && !component && cmd != "restore") {
             stats["state"] = cmd == "stop" ? "inactive" : "activating";
             stats["ready"] = false;
             stats["percent"] = 0;
@@ -222,14 +239,17 @@ void Backend::refresh() {
         probe.start(program, {"inspect"});
 }
 void Backend::run(QString cmd) {
-    if (!action.isEmpty() || !QStringList{"start", "stop", "restart", "restore"}.contains(cmd))
+    static const QRegularExpression install(R"(^runtime-install [0-9]{1,9}(?:\.[0-9]{1,9}){2}\z)");
+    if (!action.isEmpty() || (!install.match(cmd).hasMatch() && !QStringList{"start", "stop", "restart", "restore",
+            "runtime-check", "runtime-upgrade", "runtime-rollback", "use-sc117", "use-obliteratus"}.contains(cmd)))
         return;
+    componentMessage.clear();
     action = cmd;
     error.clear();
     append("$ omabasalt-server " + cmd);
     emit updated();
     control.setProcessChannelMode(QProcess::MergedChannels);
-    control.start(program, {cmd});
+    control.start(program, cmd.split(' '));
 }
 void Backend::resolvePeers(const QVariantMap &data) {
     const auto now = QDateTime::currentSecsSinceEpoch();

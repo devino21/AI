@@ -215,6 +215,20 @@ private slots:
         QVERIFY(b.action.isEmpty());
     }
 
+    void runtimeInstallPassesOnlyVersion() {
+        QTemporaryDir dir;
+        auto command = dir.filePath("helper");
+        QVERIFY(write(command, "#!/bin/sh\n[ \"$#\" = 2 ] && [ \"$1\" = runtime-install ] && [ \"$2\" = 0.10.0 ]\n"));
+        QVERIFY(QFile::setPermissions(command, QFile::ReadOwner | QFile::ExeOwner));
+        Backend b(dir.path(), command);
+        QSignalSpy finished(&b, &Backend::completed);
+        b.run("runtime-install 0.10.0 extra");
+        QVERIFY(b.action.isEmpty());
+        b.run("runtime-install 0.10.0");
+        QTRY_COMPARE(finished.size(), 1);
+        QVERIFY(finished.first().at(1).toBool());
+    }
+
     void themeFallsBack() {
         QTemporaryDir dir;
         Theme theme(dir.path());
@@ -431,6 +445,33 @@ private slots:
         auto *power = item(window->contentItem(),"power");
         QVERIFY(power);
         QCOMPARE(power->property("text").toString(),QString("Start server"));
+        backend.stats={{"state","inactive"},{"runtime","0.7.3"},{"target","0.8.0"},
+                       {"versions",QStringList{"0.8.0","0.7.3"}},{"runtimeReady",true},{"pack","sc117"},
+                       {"packs",QStringList{"sc117","obliteratus"}},{"runtimes",QStringList{"0.7.3"}}};
+        emit backend.updated();
+        QTest::keyClick(window,Qt::Key_4,Qt::ControlModifier);
+        QTRY_COMPARE(window->property("section").toInt(),3);
+        auto *upgrade = item(window->contentItem(),"upgradeRuntime");
+        auto *rollback = item(window->contentItem(),"rollbackRuntime");
+        auto *other = item(window->contentItem(),"pack-obliteratus");
+        QVERIFY(upgrade && rollback && other);
+        QTRY_VERIFY(upgrade->isVisible() && upgrade->isEnabled() && other->isEnabled());
+        QVERIFY(!rollback->isVisible());
+        auto *versions = item(window->contentItem(),"runtimeVersion");
+        QVERIFY(versions && item(window->contentItem(),"releaseNotes"));
+        QTRY_COMPARE(versions->property("currentText").toString(),QString("0.8.0"));
+        QCOMPARE(upgrade->property("text").toString(),QString("Install 0.8.0"));
+        versions->forceActiveFocus();
+        QTest::keyClick(window,Qt::Key_Down);
+        QTRY_COMPARE(versions->property("currentText").toString(),QString("0.7.3"));
+        QTRY_VERIFY(!upgrade->isEnabled());
+        backend.stats["previous"]="0.7.3";
+        backend.stats["runtime"]="0.8.0";
+        backend.stats["state"]="active";
+        emit backend.updated();
+        QTRY_VERIFY(rollback->isVisible() && !rollback->isEnabled() && !other->isEnabled());
+        QTest::keyClick(window,Qt::Key_Escape);
+        QTRY_VERIFY(!window->property("configuring").toBool());
         backend.stats={{"state","active"},{"ready",true},{"now",100},{"since",80}};
         emit backend.updated();
         QTRY_COMPARE(power->property("text").toString(),QString("Stop server"));

@@ -1,0 +1,17 @@
+[Unit]
+Description=Recover local Superwhisper mode after an interrupted OmaBasalt session
+ConditionPathExists=%h/.local/share/omabasalt/restore-mode
+After=superwhisper.service
+StartLimitIntervalSec=15min
+StartLimitBurst=5
+
+[Service]
+Type=oneshot
+ExecCondition=/bin/sh -c '! systemctl --user is-active --quiet omabasalt-session.service'
+ExecStart=%h/.local/bin/omabasalt-server _restore
+TimeoutStartSec=150
+Restart=on-failure
+RestartSec=15
+
+[Install]
+WantedBy=graphical-session.target

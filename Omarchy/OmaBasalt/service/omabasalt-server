@@ -1,0 +1,458 @@
+#!/usr/bin/python3
+"""Run a local OmaBasalt session with temporary Superwhisper cloud dictation."""
+
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import select
+import shutil
+import socket
+import subprocess as sp
+import sys
+import time
+from urllib.error import URLError
+from urllib.request import urlopen
+
+HOME = Path.home()
+BASE = HOME / ".local/share/omabasalt"
+ENGINE = HOME / ".local/share/basalt"
+ROOT = ENGINE / "basalt-v0.7.3-linux-x64"
+EXE = ROOT / "bin/basalt"
+SELF = Path(__file__).resolve()
+UNIT = "omabasalt-session.service"
+SAVED = BASE / "restore-mode"
+PACK = ENGINE / "models" / "OBLITERATUS_Qwen4-35B-A3B-OBLITERATED-NVFP4.basalt"
+REV = "27de0b10262c6fbca5b8ea7d68f1f42742c96043"
+URL = f"https://huggingface.co/geoffsym/OBLITERATUS_Qwen4-35B-A3B-OBLITERATED-basalt/resolve/{REV}/{PACK.name}"
+SIZE = 34397893974
+SHA = "d2c0296b7cf6a55ad3423ec133bfb2badd0c7e4bc58ae181ba7af147ef7ed69f"
+
+OPTIONS = BASE / "options.json"
+CONFIG = BASE / "desk.json"
+LIVE = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "omabasalt.json"
+
+
+def settings():
+    schema = json.loads(OPTIONS.read_text())
+    saved = json.loads(CONFIG.read_text()) if CONFIG.exists() else {}
+    if not isinstance(saved, dict):
+        raise ValueError("Invalid settings file")
+    result = {}
+    for key, rule in schema.items():
+        value = saved.get(key, rule[0])
+        if len(rule) == 2:
+            valid = any(type(v) is type(value) and v == value for v in rule[1])
+        else:
+            valid = type(value) in (float, int) and rule[1] <= value <= rule[2]
+            if rule[3] >= 1:
+                valid = valid and int(value) == value
+                if valid:
+                    value = int(value)
+        if not valid:
+            raise ValueError(f"Invalid setting {key}")
+        result[key] = value
+    return result
+
+
+def bind_host(config):
+    return "127.0.0.1" if (config or {}).get("access", "127.0.0.1") == "127.0.0.1" else "0.0.0.0"
+
+
+def arguments(config):
+    flags = ["--alias", "qwen4-35b-a3b-obliterated"]
+    for key, value in config.items():
+        if (
+            key in ("port", "open-chat", "access")
+            or (key == "idle-unload" and value == 0)
+            or (key == "vision" and value == "off")
+        ):
+            continue
+        flags += ["--" + key, str(value)]
+    return flags
+
+
+def inspect():
+    # Only monitor the unit we own. Never probe arbitrary local ports.
+    state = sp.run(
+        ["systemctl", "--user", "show", UNIT, "-p", "ActiveState", "--value"],
+        capture_output=True,
+        text=True,
+        timeout=4,
+    ).stdout.strip()
+    info = dict(
+        state=state,
+        installed=PACK.is_file() and PACK.stat().st_size == SIZE,
+        sw="off",
+        recovery=SAVED.exists(),
+        ready=False,
+        percent=0,
+        now=int(time.time()),
+    )
+    if not state:
+        raise RuntimeError("Unable to read user service state")
+    if state in ("active", "activating", "deactivating") and LIVE.exists():
+        with contextlib.suppress(FileNotFoundError, ValueError):
+            info.update(json.loads(LIVE.read_text()))
+        if state == "active" and info.get("port"):
+            try:
+                with urlopen(f"http://127.0.0.1:{info['port']}/health", timeout=0.65) as r:
+                    live = json.load(r)
+                if live.get("service") == "basalt":
+                    info.update(
+                        ready=live["loaded"], percent=live.get("percent") or 0, model=live.get("model")
+                    )
+            except (ValueError, OSError, URLError, KeyError):
+                pass
+    access = (info.get("config") or {}).get("access")
+    if access and access != "127.0.0.1":
+        from ipaddress import ip_network, ip_address
+        with contextlib.suppress(OSError, sp.SubprocessError, ValueError, StopIteration):
+            addrs = json.loads(sp.check_output(["ip", "-j", "-4", "address", "show", "up"], timeout=1))
+            info["lan"] = next(a["local"] for dev in addrs for a in dev["addr_info"]
+                               if ip_address(a["local"]) in ip_network(access))
+    if sp.run(["systemctl", "--user", "is-active", "--quiet", "superwhisper.service"]).returncode == 0:
+        info["sw"] = "unknown"
+        with contextlib.suppress(OSError, sp.SubprocessError, KeyError, ValueError):
+            info["sw"] = mode()
+    mem = {r.split(":")[0]: int(r.split()[1]) for r in Path("/proc/meminfo").read_text().splitlines()}
+    info.update(ramTotal=mem["MemTotal"] / 1048576, ram=(mem["MemTotal"] - mem["MemAvailable"]) / 1048576)
+    with contextlib.suppress(OSError, sp.SubprocessError, ValueError):
+        card, used, total, busy, temp = (
+            sp.check_output(
+                [
+                    "nvidia-smi",
+                    "-i",
+                    "0",
+                    "--query-gpu=name,memory.used,memory.total,utilization.gpu,temperature.gpu",
+                    "--format=csv,noheader,nounits",
+                ],
+                timeout=3,
+                text=True,
+            )
+            .strip()
+            .split(", ")
+        )
+        info.update(
+            card=card.removeprefix("NVIDIA GeForce "),
+            vram=int(used) / 1024,
+            vramTotal=int(total) / 1024,
+            gpu=int(busy),
+            temp=round(float(temp)),
+        )
+    print(json.dumps(info))
+
+
+def say(message):
+    # The terminal may already be gone during ExecStopPost.
+    try:
+        os.write(2, (message + "\n").encode())
+    except OSError:
+        pass
+
+
+def whisper(*args):
+    out = sp.check_output(["/usr/bin/superwhisper", *args], timeout=12)
+    return json.loads(out)
+
+
+def mode():
+    return whisper("models", "show")["processing"]
+
+
+def wait_ready(expected):
+    for _ in range(80):
+        if whisper("status")["ready"] and mode() == expected:
+            return
+        time.sleep(0.25)
+    raise RuntimeError(f"Superwhisper did not become ready in {expected} mode.")
+
+
+def prepare():
+    if SAVED.exists():
+        restore()
+    models = whisper("models", "show")
+    before = models["processing"]
+    if not models["credentials"]["available"]:
+        raise RuntimeError("Superwhisper Cloud is unavailable. Check your account.")
+    status = whisper("status")
+    if status["phase"] not in ("idle", "unloaded"):
+        raise RuntimeError("Superwhisper is busy. Finish dictating or wait until it is idle.")
+    if before in ("offline", "offline_lite"):
+        # Save before switching so a crash at any later point is recoverable.
+        temp = SAVED.with_suffix(".tmp")
+        temp.write_text(before)
+        temp.replace(SAVED)
+        whisper("models", "select", "cloud")
+    elif before != "cloud":
+        raise RuntimeError(f"Unknown Superwhisper mode {before!r}")
+    if not status["models_enabled"]:
+        whisper("models", "load")
+    wait_ready("cloud")
+    say("Superwhisper Cloud is ready. Dictation now uses the internet.")
+
+
+def restore():
+    if not SAVED.exists():
+        return
+    target = SAVED.read_text().strip()
+    if target not in ("offline", "offline_lite"):
+        raise RuntimeError("Unexpected saved Superwhisper mode.")
+    busy_until = time.monotonic() + 95
+    for attempt in range(5):
+        try:
+            status = whisper("status")
+            while status["phase"] in ("recording", "transcribing", "processing"):
+                if time.monotonic() >= busy_until:
+                    raise RuntimeError("Dictation is still in progress.")
+                time.sleep(1)
+                status = whisper("status")
+            if mode() == "cloud":
+                whisper("models", "select", target)
+            # Preserve a local mode the user explicitly chose during the session.
+            current = mode()
+            if current not in ("offline", "offline_lite"):
+                raise RuntimeError("Could not restore local dictation.")
+            if not whisper("status")["models_enabled"]:
+                whisper("models", "load")
+            wait_ready(current)
+            SAVED.unlink(missing_ok=True)
+            say(f"Superwhisper is ready again ({current}).")
+            return
+        except (OSError, sp.SubprocessError, ValueError, KeyError, RuntimeError) as exc:
+            say(f"Superwhisper restore attempt {attempt + 1} failed: {exc}")
+            time.sleep(1)
+    sp.run(
+        [
+            "notify-send",
+            "-u",
+            "critical",
+            "Check Superwhisper",
+            "Local dictation could not be confirmed. Run omabasalt-server restore.",
+        ]
+    )
+    raise RuntimeError("Check Superwhisper and run omabasalt-server restore.")
+
+
+def env():
+    venv = ROOT / ".venv"
+    lib = next(venv.glob("lib/python*/site-packages/nvidia/cu13/lib"))
+    return dict(
+        os.environ, PATH=f"{venv}/bin:{os.environ['PATH']}", LD_LIBRARY_PATH=str(lib), PYTHONUNBUFFERED="1"
+    )
+
+
+def download():
+    PACK.parent.mkdir(parents=True, exist_ok=True)
+    with (BASE / "download.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if PACK.exists():
+            return
+        partial = PACK.with_suffix(".part")
+        have = partial.stat().st_size if partial.exists() else 0
+        if have < SIZE:
+            if shutil.disk_usage(PACK.parent).free < SIZE - have + 2**30:
+                raise RuntimeError("Insufficient space for the Qwen pack.")
+            say("Downloading Qwen4-35B-A3B OBLITERATED NVFP4. Ctrl+C pauses the download.")
+            sp.run(
+                [
+                    "curl",
+                    "--fail",
+                    "--location",
+                    "--progress-bar",
+                    "--retry",
+                    "5",
+                    "--continue-at",
+                    "-",
+                    "--output",
+                    str(partial),
+                    URL,
+                ],
+                check=True,
+            )
+        say("Verifying the model checksum…")
+        with partial.open("rb") as f:
+            if hashlib.file_digest(f, "sha256").hexdigest() != SHA:
+                partial.replace(PACK.with_suffix(".bad"))
+                raise RuntimeError("Checksum mismatch. Kept the failed download as .bad.")
+        partial.replace(PACK)
+
+
+def serve(parent, port, config, args):
+    # Only a terminal launch tracks its systemd-run client. The desktop can
+    # detach deliberately. Both paths use the same systemd cleanup hook.
+    data = dict(port=port, config=config, since=int(time.time()))
+    temp = LIVE.with_suffix(".tmp")
+    temp.write_text(json.dumps(data))
+    temp.replace(LIVE)
+    with contextlib.ExitStack() as stack:
+        clients = (
+            [stack.enter_context(os.fdopen(os.pidfd_open(parent), "rb", buffering=0))] if parent else []
+        )
+        prepare()
+        if select.select(clients, [], [], 0)[0]:
+            return 0
+        if config and port and args[0] == "serve":
+            cmd = [
+                ROOT / ".venv/bin/python", BASE / "desk_server.py", config["access"],
+                "--engine-bin", EXE, "--model", args[1], *args[2:],
+            ]
+            child = sp.Popen(cmd, env=env(), cwd=ROOT)
+        else:
+            child = sp.Popen([EXE, *args], env=env())
+        seen_loaded = False
+        while child.poll() is None:
+            if select.select(clients, [], [], 1)[0]:
+                return 0
+            if not port:
+                continue
+            try:
+                with urlopen(f"http://127.0.0.1:{port}/health", timeout=1) as response:
+                    state = json.load(response)
+                if state.get("service") == "basalt":
+                    if state.get("loaded"):
+                        seen_loaded = True
+                    elif seen_loaded and state.get("loading") is False:
+                        say("Model unloaded. Stopping OmaBasalt.")
+                        return 0
+            except (OSError, ValueError):
+                pass
+        return child.returncode
+
+
+def launch(args, port, config=None, detached=False):
+    if sp.run(["systemctl", "--user", "is-active", "--quiet", UNIT]).returncode == 0:
+        raise RuntimeError("An OmaBasalt session is already running. Use omabasalt-server stop to end it.")
+    if port:
+        with socket.socket() as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind((bind_host(config), port))
+    say("OmaBasalt will use Superwhisper Cloud for dictation until the server stops.")
+    flags = (
+        ["--service-type=exec"]
+        if detached
+        else ["--wait", "--verbose", "--output=cat"]
+        if config
+        else ["--wait", "--pipe"]
+    )
+    if not detached:
+        say("Press Ctrl+C here or run omabasalt-server stop to return to local dictation.")
+    os.execvp(
+        "systemd-run",
+        [
+            "systemd-run",
+            "--user",
+            "--quiet",
+            *flags,
+            "--description=OmaBasalt local inference",
+            "--collect",
+            "--expand-environment=no",
+            "--same-dir",
+            f"--unit={UNIT}",
+            "-p",
+            "After=superwhisper.service",
+            "-p",
+            "PartOf=graphical-session.target",
+            "-p",
+            "OnFailure=omabasalt-restore.service",
+            "-p",
+            "TimeoutStopSec=150",
+            "-p",
+            f"ExecStopPost={SELF} _restore",
+            str(SELF),
+            "_run",
+            str(0 if detached else os.getpid()),
+            str(port),
+            json.dumps(config, separators=(",", ":")),
+            *args,
+        ],
+    )
+
+
+def main(args):
+    if args == ["inspect"]:
+        return inspect()
+    if args == ["_restore"]:
+        LIVE.unlink(missing_ok=True)
+        return restore()
+    if args[:1] == ["_run"]:
+        return serve(int(args[1]), int(args[2]), json.loads(args[3]), args[4:])
+    if args == ["stop"]:
+        return sp.call(["systemctl", "--user", "stop", UNIT])
+    if args == ["status"]:
+        state = sp.run(["systemctl", "--user", "is-active", UNIT], stdout=sp.PIPE, text=True)
+        print(f"OmaBasalt {state.stdout.strip()}  |  Superwhisper {mode()}")
+        return
+    if args == ["restore"]:
+        return sp.call(["systemctl", "--user", "start", "omabasalt-restore.service"])
+    if args == ["download"]:
+        return download()
+    if args in (["--help"], ["-h"], ["help"]):
+        print("""omabasalt-server                     Start local Qwen4-35B-A3B OBLITERATED chat
+omabasalt-server --no-open           Start the same server without opening a browser
+omabasalt-server /path/model.basalt  Start chat with a different local pack
+omabasalt-server serve ...           Run the Basalt server with custom arguments
+omabasalt-server generate ...        Run one generation
+omabasalt-server desktop             Open the graphical control panel
+omabasalt-server inspect             Report session and hardware information as JSON
+omabasalt-server start | restart     Run the managed service in the background
+omabasalt-server stop | status       Stop or inspect the managed session
+omabasalt-server download            Download or resume the Qwen pack without changing dictation
+omabasalt-server restore             Retry a pending Superwhisper restoration
+
+Dictation uses Superwhisper Cloud while the server runs. Ctrl+C stops it.
+The default chat also stops the server when you unload its model.""")
+        return
+    if args == ["desktop"]:
+        os.execv(SELF.with_name("omabasalt"), ["omabasalt"])
+    detached = args in (["start"], ["restart"])
+    restart = args == ["restart"]
+    open_browser = args != ["--no-open"]
+    if not args or not open_browser or detached:
+        if detached and not PACK.exists():
+            raise RuntimeError("Missing model. Run omabasalt-server download.")
+        if not PACK.exists():
+            say("Qwen4-35B-A3B OBLITERATED NVFP4 (geoffsym) from Hugging Face")
+            if not sys.stdin.isatty() or input("Download 34.4 GB and launch? [y/N] ").lower() not in (
+                "y",
+                "yes",
+            ):
+                say("Use omabasalt-server download to fetch it later, or omabasalt-server /path/model.basalt.")
+                return
+            download()
+        args = [str(PACK)]
+    if len(args) == 1 and args[0].endswith(".basalt"):
+        path = Path(args[0]).resolve(strict=True)
+        with path.open("rb") as f:
+            header = f.read(24)
+            if header[:8] != b"BASALTMF" or int.from_bytes(header[16:24], "little") != path.stat().st_size:
+                raise RuntimeError("Invalid or incomplete Basalt model file.")
+        config = settings() if path == PACK else {}
+        port = config.get("port", 8080)
+        options = arguments(config) if config else ["--ram-reserve-mib", "6144"]
+        if restart and sp.run(["systemctl", "--user", "is-active", "--quiet", UNIT]).returncode == 0:
+            sp.run(["systemctl", "--user", "stop", UNIT], check=True)
+        if config.get("open-chat") if detached else open_browser:
+            options.append("--open")
+        say(f"Local chat at http://127.0.0.1:{port} — use Unload or Ctrl+C to stop.")
+        launch(
+            ["serve", str(path), "--host", bind_host(config), "--port", str(port), *options],
+            port,
+            config,
+            detached,
+        )
+    if args[0] in ("serve", "generate") and not any(a in args for a in ("--help", "-h", "--gpu-plan")):
+        launch(args, 0)
+    os.execve(EXE, [str(EXE), *args], env())
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except (OSError, ValueError, RuntimeError, sp.SubprocessError, KeyError) as error:
+        say(f"OmaBasalt: {error}")
+        sys.exit(1)

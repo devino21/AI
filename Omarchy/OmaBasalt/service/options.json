@@ -1,0 +1,21 @@
+{
+  "access": ["127.0.0.1",["127.0.0.1","192.168.68.0/22"]],
+  "port": [8080,1024,65535,1],
+  "max-context": [65536,[8192,16384,32768,65536,131072,262144,524288,1048576]],
+  "kv": ["int8",["int8","fp16","nvfp4"]],
+  "vram-reserve-mib": [1536,512,8192,256],
+  "ram-reserve-mib": [6144,2048,32768,512],
+  "vision": ["off",["off","dynamic"]],
+  "ple-io": ["direct",["direct","ram"]],
+  "spec": [8,[0,2,4,6,8]],
+  "max-running": [1,[1,2,3,4]],
+  "reasoning-effort": ["high",["none","low","high","xhigh"]],
+  "temperature": [0.7,0,2,0.05],
+  "top-p": [0.95,0.01,1,0.01],
+  "min-p": [0.08,0,1,0.01],
+  "top-k": [0,0,200,1],
+  "presence-penalty": [0,-2,2,0.1],
+  "repetition-penalty": [1,0.1,2,0.05],
+  "idle-unload": [0,[0,300,600,900,1800,3600,7200]],
+  "open-chat": [false,[false,true]]
+}

@@ -1,0 +1,8 @@
+#!/usr/bin/python3
+from pathlib import Path
+import re, json
+entries = {key for f in Path('src').iterdir() if f.suffix in {'.cpp','.h','.qml'}
+           for key in re.findall(r'\b(?:tr|qsTr)\("([^"]+)"',f.read_text())}
+entries.discard("%n clips")
+en={k:k for k in sorted(entries)}
+Path('src/i18n/en.json').write_text(json.dumps(en,ensure_ascii=False,indent=2)+'\n')

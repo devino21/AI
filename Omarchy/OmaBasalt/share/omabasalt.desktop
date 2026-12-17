@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=OmaBasalt
+Name[da]=OmaBasalt
+Name[ar]=OmaBasalt
+Comment=Manage local inference and Superwhisper
+Comment[da]=Administrer lokal inferens og Superwhisper
+Comment[ar]=إدارة الاستدلال المحلي وSuperwhisper
+Exec=omabasalt
+Icon=omabasalt
+Terminal=false
+Categories=Utility;
+Keywords=Qwen4;OBLITERATED;LLM;Inference;
+StartupWMClass=omabasalt

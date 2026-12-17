@@ -1,7 +1,12 @@
 # OmaWinDock
 
-OmaWinDock adds features from the Windows 11 taskbar to the dock in
-[Omarchy](https://omarchy.org):
+OmaWinDock brings Windows 11 taskbar features to the [Omarchy](https://omarchy.org) dock.
+
+![Hover over Terminal to preview it, click to focus and minimize it, respond to a flashing Discord icon, and try the Magnify effect.](docs/dock.gif)
+
+*This demo uses the interactive sample dock in OmaWinDock Settings. Try the same gestures there with your own pinned apps.*
+
+## Features
 
 - **A blue line under open apps.** The line is short for an open app and
   stretches under the app that has focus. Windows 11 animates it the same way.

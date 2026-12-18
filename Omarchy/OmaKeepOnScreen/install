@@ -1,0 +1,221 @@
+#!/usr/bin/env bash
+# Install, update or remove OmaKeepOnScreen for the current user: the
+# Hyprland module and its settings menu under Setup > OmaKeepOnScreen.
+#   bash install              install, or update an existing install
+#   bash install --uninstall  remove it again
+set -euo pipefail
+
+src=$(cd "$(dirname "$0")" && pwd)
+hypr="$HOME/.config/hypr"
+dest="$hypr/OmaKeepOnScreen"
+config="$hypr/hyprland.lua"
+begin='-- >>> OmaKeepOnScreen >>>'
+end='-- <<< OmaKeepOnScreen <<<'
+menu="$HOME/.config/omarchy/extensions/omarchy-menu.jsonc"
+menu_begin='  // >>> OmaKeepOnScreen >>>'
+menu_end='  // <<< OmaKeepOnScreen <<<'
+
+if [[ $# -gt 1 || ( $# -eq 1 && ${1:-} != --uninstall ) ]]; then
+    echo 'Usage: bash install [--uninstall]' >&2
+    exit 2
+fi
+
+[[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]] || { echo 'Run from your Hyprland session.' >&2; exit 1; }
+[[ -f $config ]] || { echo "No $config: this expects Omarchy's Lua Hyprland config." >&2; exit 1; }
+
+reload() {
+    hyprctl reload >/dev/null || return 1
+    sleep .35
+    local errors
+    errors=$(hyprctl configerrors) || return 1
+    if [[ -n $errors && $errors != ok ]]; then printf '%s\n' "$errors" >&2; return 1; fi
+}
+
+# Refuse partial, duplicate or reindented markers before changing either file.
+check_markers() {
+    local file=$1
+    [[ -f $file ]] || return 0
+    awk -v b="$2" -v e="$3" '
+        $0 == b && state == 0 { state = 1; next }
+        $0 == e && state == 1 { state = 2; next }
+        /[<>]+[[:space:]]*OmaKeepOnScreen/ { bad = 1 }
+        END { if (bad || state == 1) exit 1 }
+    ' "$file" || {
+        echo "Check the OmaKeepOnScreen markers in $file. No files changed." >&2
+        exit 1
+    }
+}
+check_markers "$config" "$begin" "$end"
+check_markers "$menu" "$menu_begin" "$menu_end"
+if [[ -L $dest ]]; then
+    echo "Refusing to modify a linked installation directory: $dest" >&2
+    exit 1
+fi
+
+# Keep the existing module and user configuration recoverable until Hyprland
+# confirms the change. Only files this invocation writes are recorded.
+files=(load.lua geometry.lua control README.md)
+for name in "${files[@]}" mode disabled; do
+    file="$dest/$name"
+    if [[ -L $file || ( -e $file && ! -f $file ) ]]; then
+        echo "Expected a regular file at $file. No files changed." >&2
+        exit 1
+    fi
+done
+saved=$(mktemp -d)
+changed=()
+remember() {
+    if [[ -f $1 ]]; then cp -p "$1" "$saved/${#changed[@]}"; fi
+    changed+=("$1")
+}
+finish() {
+    local result=$? i path restore_failed=0
+    if (( result != 0 && ${#changed[@]} )); then
+        echo 'Restoring the previous installation.' >&2
+        for ((i=${#changed[@]}-1; i>=0; i--)); do
+            path=${changed[i]}
+            if [[ -f $saved/$i ]]; then
+                cp -p "$saved/$i" "$path" || restore_failed=1
+            elif [[ -f $path ]]; then
+                unlink "$path" || restore_failed=1
+            fi
+        done
+        if (( restore_failed )); then
+            printf 'Restore incomplete. Recovery files are in %s\n' "$saved" >&2
+            printf '%s\n' "${changed[@]}" > "$saved/paths-in-index-order"
+            exit "$result"
+        fi
+        reload || echo 'Files restored. Check hyprctl configerrors before retrying.' >&2
+    fi
+    rm -f -- "$saved"/*
+    rmdir "$saved"
+    exit "$result"
+}
+trap finish EXIT
+
+backup() {
+    local backup_path
+    backup_path=$(mktemp "$1.bak.$(date +%s).XXXXXX")
+    cp -p "$1" "$backup_path"
+    echo "Backed up ${1##*/} to $backup_path"
+    remember "$1"
+}
+
+# The menu file without our block.
+menu_without() {
+    awk -v b="$menu_begin" -v e="$menu_end" '
+        skip { if ($0 == e) skip = 0; next }
+        $0 == b { skip = 1; next }
+        { print }' "$menu"
+}
+
+# Write the menu file only when it changes, keeping a backup of the old one.
+# The menu reloads it on save.
+write_menu() {
+    local content=$1
+    if [[ -f $menu ]]; then
+        [[ $content == "$(cat "$menu")" ]] && return 0
+        backup "$menu"
+    else
+        mkdir -p "$(dirname "$menu")"
+        remember "$menu"
+    fi
+    printf '%s\n' "$content" > "$menu"
+}
+
+# Put our entries just inside the file's opening brace, replacing any older copy.
+prepare_menu() {
+    local rest='{}' block updated
+    if [[ -f $menu ]]; then rest=$(menu_without); fi
+    [[ -s $src/menu.jsonc ]] || { echo "Missing menu.jsonc" >&2; return 1; }
+    block=$(printf '%s\n' "$menu_begin"; cat "$src/menu.jsonc"; printf '%s' "$menu_end")
+    # Pass JSON through the environment so awk preserves escaped quotes.
+    updated=$(BLOCK=$block awk '
+        !done && /^[[:space:]]*\{/ {
+            print substr($0, 1, index($0, "{"))
+            print ENVIRON["BLOCK"]
+            sub(/^[^{]*\{/, "")
+            done = 1
+            if ($0 ~ /^[[:space:]]*$/) next
+        }
+        { print }
+        END { if (!done) exit 1 }
+    ' <<< "$rest") || { echo "Could not find the opening brace in $menu" >&2; return 1; }
+    menu_content=$updated
+}
+
+remove_menu() {
+    [[ -f $menu ]] && grep -qF -- "$menu_begin" "$menu" || return 0
+    local rest
+    rest=$(menu_without)
+    write_menu "$rest"
+}
+
+if [[ ${1:-} == --uninstall ]]; then
+    if ! grep -qFx -- "$begin" "$config"; then
+        echo "No managed block in $config. Nothing removed." >&2
+        exit 1
+    fi
+    backup "$config"
+    # Drop the block and the blank line install put in front of it.
+    stripped=$(awk -v b="$begin" -v e="$end" '
+        skip { if ($0 == e) skip = 0; next }
+        $0 == b { held = 0; skip = 1; next }
+        held { print ""; held = 0 }
+        $0 == "" { held = 1; next }
+        { print }
+        END { if (held) print "" }' "$config")
+    printf '%s\n' "$stripped" > "$config"
+    reload
+    remove_menu
+    # Only remove files managed by the installer and control script.
+    for name in "${files[@]}" mode disabled; do
+        if [[ -f $dest/$name ]]; then
+            remember "$dest/$name"
+            unlink "$dest/$name"
+        fi
+    done
+    if [[ -d $dest ]] && ! rmdir -- "$dest" 2>/dev/null; then
+        echo "Kept $dest because it contains other files." >&2
+    fi
+    echo 'OmaKeepOnScreen removed'
+    exit 0
+fi
+
+if ! grep -qFx -- "$begin" "$config"; then
+    for name in "${files[@]}" mode disabled; do
+        if [[ -e $dest/$name ]]; then
+            echo "Refusing to overwrite unmanaged file $dest/$name" >&2
+            exit 1
+        fi
+    done
+fi
+for name in "${files[@]}"; do
+    [[ -s $src/$name ]] || { echo "Missing $src/$name" >&2; exit 1; }
+done
+prepare_menu
+mkdir -p "$dest"
+for name in "${files[@]}"; do
+    remember "$dest/$name"
+    cp "$src/$name" "$dest/$name"
+done
+chmod 755 "$dest/control"
+write_menu "$menu_content"
+
+if ! grep -qFx -- "$begin" "$config"; then
+    backup "$config"
+    printf '\n%s\n%s\n%s\n%s\n%s\n' "$begin" \
+        '-- Pull a selected floating window fully onto its own screen when it hangs' \
+        '-- over onto another one, so its title bar can always be grabbed.' \
+        'require("hypr.OmaKeepOnScreen.load")' "$end" >> "$config"
+fi
+
+reload
+expected=nil
+if [[ ! -e $dest/disabled ]]; then expected=$("$dest/control" mode); fi
+actual=$(hyprctl repl 'return tostring(OmaKeepOnScreen and OmaKeepOnScreen.mode)')
+if [[ $actual != "$expected" ]]; then
+    echo "Hyprland did not load the requested state (expected $expected, got $actual)." >&2
+    exit 1
+fi
+"$dest/control" status

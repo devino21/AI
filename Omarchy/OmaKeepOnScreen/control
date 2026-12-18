@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# Switch OmaKeepOnScreen on or off, choose its mode, or report its state.
+# The Omarchy menu (Setup > OmaKeepOnScreen) runs this too.
+#   control [status]
+#   control on | off                     [--notify]
+#   control mode [snap|titlebar|leave]   [--notify]   set the mode, or print it
+#   control enabled                      exit 0 when switched on (for the menu)
+set -euo pipefail
+cd "$(dirname "$0")"
+
+notify=0
+args=()
+for arg in "$@"; do
+    if [[ $arg == --notify ]]; then notify=1; else args+=("$arg"); fi
+done
+set -- "${args[@]+"${args[@]}"}"
+
+usage() {
+    cat >&2 <<'EOF'
+Usage: control [status|on|off] [--notify]
+       control mode [snap|titlebar|leave] [--notify]
+
+Modes:
+  snap      move the whole window back onto its screen as soon as it lands
+            over the edge (default)
+  titlebar  move it only far enough that its title bar is off the screen above
+  leave     leave it where you drop it; move it back when you select it again
+
+--notify shows the result as a desktop notification.
+EOF
+    exit 2
+}
+
+saved_mode() {
+    local mode=snap
+    [[ -f mode ]] && read -r mode < mode || true
+    case $mode in snap|titlebar|leave) echo "$mode" ;; *) echo snap ;; esac
+}
+describe() {
+    case $1 in
+        snap) echo 'Snap Back' ;;
+        titlebar) echo 'Title Bar Only' ;;
+        leave) echo 'Leave In Place' ;;
+    esac
+}
+
+# Answers that need no running Hyprland, so the menu can ask them quickly.
+case "${1:-status}" in
+    enabled) [[ ! -e disabled ]]; exit ;;
+    mode) if [[ -z ${2:-} ]]; then saved_mode; exit 0; fi ;;
+esac
+
+[[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]] || { echo 'Run from your Hyprland session.' >&2; exit 1; }
+
+version() { hyprctl repl 'return tostring(OmaKeepOnScreen and OmaKeepOnScreen.version)' 2>/dev/null; }
+running_mode() { hyprctl repl 'return tostring(OmaKeepOnScreen and OmaKeepOnScreen.mode)' 2>/dev/null; }
+# An empty or failed REPL response is not proof that the module loaded.
+loaded() {
+    local current
+    current=$(version) && [[ -n $current ]] || fail 'Cannot read OmaKeepOnScreen status from Hyprland.'
+    [[ $current != nil ]]
+}
+reload() {
+    hyprctl reload >/dev/null || return 1
+    sleep .35
+    local errors
+    errors=$(hyprctl configerrors) || return 1
+    if [[ -n $errors && $errors != ok ]]; then printf '%s\n' "$errors" >&2; return 1; fi
+}
+report() {
+    local headline=$1 detail=$2 glyph=$3
+    echo "$headline: $detail"
+    if (( notify )); then
+        if command -v omarchy-notification-send >/dev/null; then
+            omarchy-notification-send -g "$glyph" "$headline" "$detail" >/dev/null 2>&1 || true
+        else
+            notify-send "$headline" "$detail" >/dev/null 2>&1 || true
+        fi
+    fi
+}
+fail() {
+    echo "$1" >&2
+    if (( notify )); then notify-send -u critical 'OmaKeepOnScreen' "$1" >/dev/null 2>&1 || true; fi
+    exit 1
+}
+
+case "${1:-status}" in
+    status) ;;
+    off)
+        touch disabled
+        reload || fail 'Hyprland reported config errors. Run hyprctl configerrors.'
+        if loaded; then fail 'OmaKeepOnScreen is still running'; fi ;;
+    on)
+        rm -f disabled
+        reload || fail 'Hyprland reported config errors. Run hyprctl configerrors.'
+        loaded || fail 'OmaKeepOnScreen did not load. Is require("hypr.OmaKeepOnScreen.load") in ~/.config/hypr/hyprland.lua?' ;;
+    mode)
+        case $2 in snap|titlebar|leave) ;; *) usage ;; esac
+        printf '%s\n' "$2" > mode
+        if [[ -e disabled ]]; then
+            report 'OmaKeepOnScreen is off' "Mode when on: $(describe "$2")" $'\U000F0A19'
+            exit 0
+        fi
+        reload || fail 'Hyprland reported config errors. Run hyprctl configerrors.'
+        [[ $(running_mode) == "$2" ]] || fail "OmaKeepOnScreen did not pick up mode $2" ;;
+    -h|--help|help) usage ;;
+    *) usage ;;
+esac
+
+if loaded; then
+    report "OmaKeepOnScreen is on" "Mode: $(describe "$(running_mode)") ($(version))" $'\U000F0521'
+else
+    report "OmaKeepOnScreen is off" "Mode when on: $(describe "$(saved_mode)")" $'\U000F0A19'
+fi

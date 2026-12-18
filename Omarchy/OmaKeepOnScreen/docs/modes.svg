@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="344" viewBox="0 0 960 344" role="img" aria-labelledby="title desc">
+  <title id="title">One drop, three modes</title>
+  <desc id="desc">A floating window crosses the top and right edges of the screen under the pointer. Snap Back fits the whole window. Title Bar Only moves it down. Leave In Place waits for the next selection.</desc>
+  <defs>
+    <linearGradient id="wallpaper" x2="0" y2="1">
+      <stop stop-color="#29284d"/><stop offset="1" stop-color="#604174"/>
+    </linearGradient>
+    <g id="screens">
+      <rect width="290" height="204" rx="8" fill="#20233b"/>
+      <path d="M0 62H215V204H8Q0 204 0 196Z" fill="url(#wallpaper)"/>
+      <path d="M18 122h2m34 34h2m-21 27h2m134 5h2m-40-24h2M45 30h2m154 12h2m52 126h2m-12-144h2" stroke="#a1a6d2" stroke-width="2"/>
+      <text x="14" y="99" fill="#bbc2ec" font-size="12" font-weight="bold">1</text>
+      <text x="14" y="22" fill="#a6adc8" font-size="12">2</text>
+      <text x="272" y="99" fill="#a6adc8" font-size="12">3</text>
+      <text x="272" y="22" fill="#a6adc8" font-size="12">4</text>
+    </g>
+    <g id="notes">
+      <rect width="160" height="100" rx="4" fill="#7aa2f7"/>
+      <path fill="#3b4156" d="M2 2H158V23H2Z"/>
+      <text x="53" y="17" font-size="13" text-anchor="middle" fill="#f2f4ff">Notes</text>
+      <path d="M2 23H158V98H2Z" fill="#24283b"/>
+      <path d="M16 40h72" stroke="#9ece6a" stroke-width="5" stroke-linecap="round"/>
+      <path d="M16 55h124M16 70h98M16 85h60" stroke="#626b89" stroke-width="5" stroke-linecap="round"/>
+    </g>
+    <g id="edges">
+      <path d="M0 70H290" stroke="#11111b" stroke-width="14"/>
+      <path d="M215 0V204M0 62H290" stroke="#060710" stroke-width="6"/>
+      <path d="M10 71l4-4 4 4-4 4zM230 71l4-4 4 4-4 4z" fill="#7aa2f7"/>
+      <path d="M159 109v20l5-5 4 9 4-2-4-9h7Z" stroke="#11111b" stroke-width="1.5" fill="white" stroke-linejoin="round"/>
+    </g>
+  </defs>
+  <rect width="960" height="344" rx="12" fill="#0f1019"/>
+  <g font-family="Liberation Sans, Arial, sans-serif" fill="#c0caf5">
+    <g font-size="21" font-weight="bold">
+      <text x="20" y="36">Snap Back</text>
+      <text x="335" y="36">Title Bar Only</text>
+      <text x="650" y="36">Leave In Place</text>
+    </g>
+    <g transform="translate(20 54)">
+      <use href="#screens"/><use href="#notes" x="52" y="77"/><use href="#edges"/>
+    </g>
+    <g transform="translate(335 54)">
+      <use href="#screens"/><use href="#notes" x="104" y="77"/><use href="#edges"/>
+    </g>
+    <g transform="translate(650 54)">
+      <use href="#screens"/><use href="#notes" x="104" y="30"/><use href="#edges"/>
+    </g>
+    <g font-size="17">
+      <text x="20" y="290">The whole window fits below<tspan x="20" dy="23">the bar on screen 1.</tspan></text>
+      <text x="335" y="290">The title bar comes down.<tspan x="335" dy="23">The right edge still hangs over.</tspan></text>
+      <text x="650" y="290">The window stays put until<tspan x="650" dy="23">you select it again.</tspan></text>
+    </g>
+  </g>
+</svg>

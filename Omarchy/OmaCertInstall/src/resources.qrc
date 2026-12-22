@@ -1,0 +1,12 @@
+<RCC>
+    <qresource prefix="/">
+        <file>Glyph.qml</file>
+        <file>ServerArt.qml</file>
+        <file alias="SKILL.md">../share/SKILL.md</file>
+        <file alias="Main.qml">Main.qml</file>
+        <file alias="omacertinstall.svg">../share/omacertinstall.svg</file>
+        <file alias="i18n/en.json">i18n/en.json</file>
+        <file alias="i18n/da.json">i18n/da.json</file>
+        <file alias="i18n/ar.json">i18n/ar.json</file>
+    </qresource>
+</RCC>

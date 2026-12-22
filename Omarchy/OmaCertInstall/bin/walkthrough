@@ -1,0 +1,25 @@
+#!/bin/bash
+# Record the actual Qt workflow with disposable profiles and loopback TLS.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+command -v ffmpeg >/dev/null || { echo 'Install ffmpeg to record the walkthrough.' >&2; exit 1; }
+build="$(bash "$root/bin/build" --path)"
+bash "$root/bin/build"
+frames="$(mktemp -d)"
+trap 'rm -rf -- "$frames"' EXIT
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_SCALE_FACTOR=1 \
+  OMACERT_DEMO_DIR="$frames" "$build/workflow_tests"
+# Use one palette per animation so the background stays consistent.
+encode_tour() {
+  local stream="$1" name="$2"
+  ffmpeg -v error -framerate 15 -i "$stream/%04d.png" \
+    -vf 'palettegen=stats_mode=full' -frames:v 1 -update 1 "$stream/palette.png"
+  ffmpeg -v error -framerate 15 -i "$stream/%04d.png" -i "$stream/palette.png" \
+    -filter_complex 'paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle' \
+    -loop 0 "$frames/$name.gif"
+}
+encode_tour "$frames" walkthrough
+encode_tour "$frames/manual" download
+mkdir -p "$root/docs"
+cp "$frames/dashboard.png" "$frames/preview.png" "$frames/walkthrough.gif" "$frames/download.gif" "$root/docs/"

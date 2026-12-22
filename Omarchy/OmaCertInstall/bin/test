@@ -1,0 +1,8 @@
+#!/bin/bash
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+build="$(bash "$root/bin/build" --path)"
+bash "$root/bin/build"
+unset OMACERT_DEMO_DIR
+QT_QPA_PLATFORM=offscreen ctest --test-dir "$build" --output-on-failure --no-tests=error "$@"

@@ -1,0 +1,10 @@
+/build/
+/cmake-build-*/
+/records/
+*.key
+*.p12
+*.pfx
+*.pem
+ServerCertificate*
+cert9.db
+key4.db

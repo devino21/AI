@@ -1,0 +1,17 @@
+#!/bin/bash
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+# A NAS mounted with file_mode=0644 cannot run binaries. Keep build products
+# and the CMake compiler probes on a local filesystem in that case.
+default="$root/build"
+if [[ ! -x "$root/bin/build" ]]; then
+  default="${XDG_CACHE_HOME:-$HOME/.cache}/omacertinstall/build"
+fi
+build="${OMACERTINSTALL_BUILD_DIR:-$default}"
+if [[ ${1:-} == --path ]]; then
+  printf '%s\n' "$build"
+  exit 0
+fi
+cmake -S "$root" -B "$build" -DCMAKE_BUILD_TYPE=Release >/dev/null
+cmake --build "$build" -j"$(nproc)"

@@ -1,0 +1,8 @@
+[Unit]
+Description=Send OmaCertInstall desktop reminders
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/usr/share/omarchy/bin
+ExecStart=/usr/bin/env omacertinstall notify
+TimeoutStartSec=5min

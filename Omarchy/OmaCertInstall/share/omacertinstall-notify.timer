@@ -1,0 +1,10 @@
+[Unit]
+Description=Check OmaCertInstall certificates each morning
+
+[Timer]
+OnCalendar=*-*-* 09:00:00
+Persistent=true
+RandomizedDelaySec=3m
+
+[Install]
+WantedBy=timers.target

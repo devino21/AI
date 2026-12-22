@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=OmaCertInstall
+Comment=Inspect and trust self-signed certificates in selected browsers
+Comment[da]=Undersøg og godkend selvsignerede certifikater i valgte browsere
+Comment[ar]=افحص الشهادات ذاتية التوقيع ووثّقها في متصفحات محددة
+Exec=omacertinstall open
+Icon=omacertinstall
+Terminal=false
+Categories=System;Security;
+Keywords=HTTPS;TLS;SSL;Certificate;Browser;Trust;Homelab;
+StartupWMClass=omacertinstall

@@ -1,12 +1,14 @@
 #!/usr/bin/python3
-"""Run a local OmaBasalt session with temporary Superwhisper cloud dictation."""
+"""Run a local OmaBasalt session. Superwhisper dictates through its cloud meanwhile, unless that is turned off."""
 
 import contextlib
 import fcntl
 import hashlib
+from ipaddress import ip_address, ip_network
 import json
 import os
 from pathlib import Path
+import re
 import select
 import shutil
 import socket
@@ -22,12 +24,15 @@ SELF = Path(__file__).resolve()
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(SELF.parent if SELF.parent.name == "service" else BASE))
 import components as catalog
+import vram
 
 UNIT = "omabasalt-session.service"
 SAVED = BASE / "restore-mode"
 OPTIONS = BASE / "options.json"
 CONFIG = BASE / "desk.json"
+KEY = BASE / "api-key"
 LIVE = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "omabasalt.json"
+LIVE_KEY = LIVE.with_suffix(".key")
 
 
 def settings():
@@ -35,6 +40,8 @@ def settings():
     saved = json.loads(CONFIG.read_text()) if CONFIG.exists() else {}
     if not isinstance(saved, dict):
         raise ValueError("Invalid settings file")
+    if "api-key" in saved:
+        raise ValueError(f"Move the API key from {CONFIG.name} to {KEY}")
     result = {}
     for key, rule in schema.items():
         value = saved.get(key, rule[0])
@@ -52,6 +59,22 @@ def settings():
     return result
 
 
+def api_key():
+    """The key clients have to send, or "" when anyone may connect."""
+    if not os.path.lexists(KEY):
+        return ""
+    # A file that is there but holds no usable key stops the start. It never means "no key".
+    key = KEY.read_bytes().decode("ascii", "replace").strip()
+    if not re.fullmatch("[!-~]{1,256}", key):
+        raise ValueError(f"No usable API key in {KEY}. Set one in Settings, or delete the file to run without a key.")
+    return key
+
+
+def offloads(config):
+    """Whether dictation moves to Superwhisper Cloud. Sessions without settings of their own follow the saved ones."""
+    return (config or settings())["superwhisper-offload"]
+
+
 def bind_host(config):
     return "127.0.0.1" if (config or {}).get("access", "127.0.0.1") == "127.0.0.1" else "0.0.0.0"
 
@@ -60,13 +83,24 @@ def arguments(config, pack="sc117"):
     flags = ["--alias", catalog.MODELS[pack]["alias"]]
     for key, value in config.items():
         if (
-            key in ("port", "open-chat", "access")
+            key in ("port", "open-chat", "access", "superwhisper-offload")
             or (key == "idle-unload" and value == 0)
             or (key == "vision" and value == "off")
         ):
             continue
         flags += ["--" + key, str(value)]
     return flags
+
+
+def lan_address(access):
+    """The address other devices can use, on the default route when there are several."""
+    def ip(*args):
+        return json.loads(sp.check_output(["ip", "-j", "-4", *args], timeout=1))
+    network = ip_network(access)
+    default = [route.get("dev") for route in ip("route", "show", "default")]
+    found = [(dev["ifname"] not in default, a["local"]) for dev in ip("address", "show", "up")
+             for a in dev.get("addr_info", []) if a["scope"] == "global" and ip_address(a["local"]) in network]
+    return min(found, key=lambda entry: entry[0])[1]
 
 
 def inspect():
@@ -108,11 +142,8 @@ def inspect():
                 pass
     access = (info.get("config") or {}).get("access")
     if access and access != "127.0.0.1":
-        from ipaddress import ip_network, ip_address
-        with contextlib.suppress(OSError, sp.SubprocessError, ValueError, StopIteration):
-            addrs = json.loads(sp.check_output(["ip", "-j", "-4", "address", "show", "up"], timeout=1))
-            info["lan"] = next(a["local"] for dev in addrs for a in dev["addr_info"]
-                               if ip_address(a["local"]) in ip_network(access))
+        with contextlib.suppress(OSError, sp.SubprocessError, ValueError, KeyError):
+            info["lan"] = lan_address(access)
     if sp.run(["systemctl", "--user", "is-active", "--quiet", "superwhisper.service"]).returncode == 0:
         info["sw"] = "unknown"
         with contextlib.suppress(OSError, sp.SubprocessError, KeyError, ValueError):
@@ -287,7 +318,16 @@ def serve(parent, port, config, args):
     ROOT = catalog.root(selected["runtime"])
     EXE = ROOT / "bin/basalt"
     env = catalog.environment(ROOT)
-    data = dict(port=port, config=config, since=int(time.time()), **selected)
+    offload = offloads(config)
+    data = dict(port=port, config=config, offload=offload, since=int(time.time()), **selected)
+    key = api_key() if config else ""
+    if key:
+        # Basalt reads its key from this copy, so a new key waits for the next start like any
+        # setting. The window reads it too, to follow the running server.
+        LIVE_KEY.unlink(missing_ok=True)
+        with os.fdopen(os.open(LIVE_KEY, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as copy:
+            copy.write(key + "\n")
+        data["keyFile"] = str(LIVE_KEY)
     temp = LIVE.with_suffix(".tmp")
     temp.write_text(json.dumps(data))
     temp.replace(LIVE)
@@ -295,7 +335,17 @@ def serve(parent, port, config, args):
         clients = (
             [stack.enter_context(os.fdopen(os.pidfd_open(parent), "rb", buffering=0))] if parent else []
         )
-        prepare()
+        if offload:
+            try:
+                prepare()
+            except (OSError, RuntimeError, ValueError, KeyError, sp.SubprocessError) as error:
+                raise RuntimeError(f"{str(error).rstrip('.')}. "
+                                   "You can also turn off Superwhisper offload in Settings → Service.") from error
+        else:
+            say("Superwhisper offload is off. Dictation stays as it is.")
+            # Only a switch to Cloud that an interrupted session left behind gets undone.
+            with contextlib.suppress(OSError, RuntimeError):
+                restore()
         if select.select(clients, [], [], 0)[0]:
             return 0
         if config and port and args[0] == "serve":
@@ -303,6 +353,8 @@ def serve(parent, port, config, args):
                 ROOT / ".venv/bin/python", BASE / "desk_server.py", config["access"],
                 "--engine-bin", EXE, "--model", args[1], *args[2:],
             ]
+            if key:
+                cmd += ["--api-key-file", LIVE_KEY]
             child = sp.Popen(cmd, env=env, cwd=ROOT)
         else:
             child = sp.Popen([EXE, *args], env=env)
@@ -345,7 +397,9 @@ def start_unit(selected, args, port, config, detached):
         with socket.socket() as sock:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.bind((bind_host(config), port))
-    say("OmaBasalt will use Superwhisper Cloud for dictation until the server stops.")
+    offload = offloads(config)
+    if offload:
+        say("OmaBasalt will use Superwhisper Cloud for dictation until the server stops.")
     flags = (
         ["--service-type=exec"]
         if detached
@@ -354,7 +408,8 @@ def start_unit(selected, args, port, config, detached):
         else ["--wait", "--pipe"]
     )
     if not detached:
-        say("Press Ctrl+C here or run omabasalt-server stop to return to local dictation.")
+        say("Press Ctrl+C here or run omabasalt-server stop to "
+            + ("return to local dictation." if offload else "end the server."))
     os.execvp(
         "systemd-run",
         [
@@ -393,6 +448,7 @@ def main(args):
         return inspect()
     if args == ["_restore"]:
         LIVE.unlink(missing_ok=True)
+        LIVE_KEY.unlink(missing_ok=True)
         return restore()
     if args[:1] == ["_run"]:
         if json.loads(args[1]) != catalog.selection():
@@ -402,7 +458,10 @@ def main(args):
         return sp.call(["systemctl", "--user", "stop", UNIT])
     if args == ["status"]:
         state = sp.run(["systemctl", "--user", "is-active", UNIT], stdout=sp.PIPE, text=True)
-        print(f"OmaBasalt {state.stdout.strip()}  |  Superwhisper {mode()}")
+        dictation = "unavailable"
+        with contextlib.suppress(OSError, sp.SubprocessError, KeyError, ValueError):
+            dictation = mode()
+        print(f"OmaBasalt {state.stdout.strip()}  |  Superwhisper {dictation}")
         return
     if args == ["restore"]:
         return sp.call(["systemctl", "--user", "start", "omabasalt-restore.service"])
@@ -413,8 +472,16 @@ def main(args):
         return catalog.change(args[0], args[1])
     if len(args) == 1 and args[0] in ("runtime-upgrade", "runtime-rollback", "use-sc117", "use-obliteratus"):
         return catalog.change(args[0])
+    if args == ["runtime-clean"]:
+        return catalog.clean()
     if args and args[0].startswith("runtime-"):
         raise ValueError("See omabasalt-server --help for runtime commands.")
+    if args in (["vram"], ["vram", "--json"]):
+        return vram.show("--json" in args)
+    if args[:1] == ["vram-kill"] and len(args) == 2:
+        return vram.end(args[1])
+    if args and args[0].startswith("vram"):
+        raise ValueError("See omabasalt-server --help for the GPU memory commands.")
     if args[:1] == ["download"]:
         key = args[1] if len(args) > 1 else "sc117"
         if len(args) > 2 or key not in catalog.MODELS:
@@ -437,9 +504,15 @@ omabasalt-server runtime-check       List stable releases on GitHub
 omabasalt-server runtime-upgrade     Install the newest stable release without downgrading
 omabasalt-server runtime-install X.Y.Z  Install or use a specific stable version
 omabasalt-server runtime-rollback    Return to the previous local version
+omabasalt-server runtime-clean       Delete every Basalt version except the one in use
 omabasalt-server restore             Retry a pending Superwhisper restoration
+omabasalt-server vram [--json]       List the programs that use GPU memory
+omabasalt-server vram-kill PID       End one of them, without asking
 
-Dictation uses Superwhisper Cloud while the server runs. Ctrl+C stops it.
+Other devices can use the server without a key. To require one, save it in Settings
+or write it to ~/.local/share/omabasalt/api-key, then restart.
+Dictation uses Superwhisper Cloud while the server runs, unless you turn off
+Superwhisper offload in Settings. Ctrl+C stops the server.
 The default chat also stops the server when you unload its model.""")
         return
     if args == ["desktop"]:
@@ -474,6 +547,8 @@ The default chat also stops the server when you unload its model.""")
             if header[:8] != b"BASALTMF" or int.from_bytes(header[16:24], "little") != path.stat().st_size:
                 raise RuntimeError("Invalid or incomplete Basalt model file.")
         config = settings() if path == PACK.resolve() else {}
+        if config:
+            api_key()  # Report a broken key before anything stops or changes.
         port = config.get("port", 8080)
         options = arguments(config, key) if config else ["--ram-reserve-mib", "6144"]
         if restart and sp.run(["systemctl", "--user", "is-active", "--quiet", UNIT]).returncode == 0:

@@ -1,31 +1,53 @@
-# <img src="share/omabasalt.svg" width="40" alt="" align="top"> OmaBasalt 3.0
+<p align="center">
+  <img src="share/omabasalt.svg" width="72" height="72" alt="">
+</p>
 
-Run a local Qwen server from the [Omarchy](https://omarchy.org/) desktop. OmaBasalt starts [Basalt](https://github.com/jesdga95/basalt), opens its browser chat, and shows memory use, generation speed and which client is using the model. Stop the server when you want the GPU back.
+<h1 align="center">OmaBasalt 3.3</h1>
 
-> [!IMPORTANT]
-> **You need a separate model download.** New installations default to **SC117 Qwen4 NVFP4 (34.4 GB)**. You can also use an existing OBLITERATUS pack. This repository contains the manager and its service scripts. Install the [Basalt runtime](#2-install-the-basalt-runtime) and [download or reuse the model](#3-get-the-model) before starting a server.
+<p align="center">
+  Run Qwen4 on your <a href="https://omarchy.org/">Omarchy</a> desktop with <a href="https://github.com/jesdga95/basalt">Basalt</a>.<br>
+  Check GPU memory, chat in your browser and see which app is using the model.
+</p>
+
+<p align="center">
+  <a href="#installation">Install</a> ·
+  <a href="#3-get-the-model">Get the model</a> ·
+  <a href="#first-chat">First chat</a> ·
+  <a href="#terminal-and-api">CLI and API</a> ·
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="#troubleshooting">Troubleshooting</a>
+</p>
+
+![OmaBasalt checks the selected model and GPU memory, starts Qwen, opens Basalt Chat, tracks a reply in History and stops the server.](docs/walkthrough.gif)
+
+<p align="center">
+  <a href="docs/walkthrough.gif">Watch the 33-second tour</a> ·
+  <a href="preview.png">View the dashboard</a> ·
+  <a href="#keyboard-shortcuts">Keyboard shortcuts</a> ·
+  <a href="#agent-checklist">Agent checklist</a>
+</p>
+
+The tour uses the real desktop app and Basalt web console with a scripted reply, sample activity and shorter loading times. Actual speeds depend on your hardware and settings.
 
 > [!WARNING]
-> **Starting the server moves Superwhisper dictation to Cloud.** The language model runs locally. Anything you dictate through Superwhisper while Cloud is active goes over the internet. Managed startup requires a working Superwhisper account with Cloud access. Opening the desktop app alone leaves dictation unchanged.
+> **Check Settings → Service before starting your first server.** By default, any device that can reach this computer can use the server without a key. The tour uses `127.0.0.1` for [local access only](#network-access).
+>
+> Qwen runs locally. **Superwhisper offload** is on by default, so dictation goes to Superwhisper Cloud while the server runs. [Disable this option](#superwhisper-offload) to keep dictation local or run without Superwhisper. Opening the manager alone leaves dictation unchanged.
 
-[Install](#installation) · [Model download](#3-get-the-model) · [First chat](#first-chat) · [Agent checklist](#agent-checklist) · [Screenshots](#screenshots) · [Troubleshooting](#troubleshooting)
+## Installation
 
-![A guided OmaBasalt session through Engine, Sampling and Service settings, model loading, chat, live generation, request history and shutdown](docs/walkthrough.gif)
+Install the desktop app, the Basalt runtime and a model pack separately. The default **SC117 Qwen4 NVFP4** pack is a **34.4 GB** download. Already have all three? Skip to [First chat](#first-chat).
 
-_The walkthrough and screenshots use the real Qt interface with sample logs, clients and performance data. Loading times are compressed. [View the dashboard as a still image](preview.png)._
+### Before downloading anything
 
-## Before downloading anything
+This guide targets **Omarchy on x86-64 with AVX2** and an **NVIDIA Blackwell GPU** with compute capability **12.0** (`sm_120`). The [Basalt 0.8.0 Linux x64 build](https://github.com/jesdga95/basalt/blob/v0.8.0/docs/platforms.md#release-archives) needs a CUDA 13 compatible driver. Plan for **40 GiB free on a local SSD** for a fresh install.
 
-| Check | What this build expects |
-| --- | --- |
-| Desktop | Omarchy on x86-64 Linux, a CPU with AVX2, a graphical user session and a working systemd user manager |
-| GPU | NVIDIA Blackwell with compute capability **12.0** (`sm_120`) and a CUDA 13 compatible driver. Check the [v0.8.0 platform requirements](https://github.com/jesdga95/basalt/blob/v0.8.0/docs/platforms.md#release-archives) before downloading weights. |
-| Memory | Basalt can use system RAM for weights that exceed VRAM. Context size and parallel requests affect memory use. A 16 GiB RTX 5070 Ti with 64 GiB RAM is one example configuration. |
-| Disk | Plan for **40 GiB free** on a local SSD for a fresh install. The downloader checks for the remaining model bytes plus 2 GiB. Allow extra room for any backup copies. |
-| Dictation | [Superwhisper](https://superwhisper.com/) for Linux, signed in and idle, with its CLI at `/usr/bin/superwhisper` and Cloud available |
-| Tools | Git, CMake 3.21+, C++17, Qt 6, Python 3.12+, uv, curl, tar, systemd, NVIDIA utilities and iproute2. The UI uses Adwaita and Font Awesome 7 Free. |
+Basalt can keep some weights in system RAM. The example dashboard shows a 16 GiB RTX 5070 Ti with 64 GiB of RAM. Larger context windows and more parallel requests use more memory.
 
-Run these checks as the **desktop user**. The first two commands should report `x86_64` and `avx2`. Check GPU 0, the default device used by this manager.
+<details>
+<summary>Check your machine before downloading the model</summary>
+
+Run these commands as your desktop user. Look for `x86_64`, `avx2`, compute capability `12.0` on GPU 0 and an active graphical session.
 
 ```bash
 uname -m
@@ -34,25 +56,28 @@ nvidia-smi --query-gpu=index,name,compute_cap,driver_version,memory.total --form
 free -h
 df -h "$HOME"
 systemctl --user is-active graphical-session.target
+```
+
+If you plan to use [Superwhisper](https://superwhisper.com/) offload, install the Linux app separately, sign in and check Cloud access.
+
+```bash
 /usr/bin/superwhisper models show | jq '{processing, cloud_available: .credentials.available}'
 ```
 
-If this machine has a different GPU architecture, check [upstream Basalt](https://github.com/jesdga95/basalt/tree/v0.8.0) for supported platforms first. This desktop integration targets the Linux x64 archive and its exact directory layout.
+The manager uses the Linux x64 archive layout. For other architectures, check [Basalt's supported platforms](https://github.com/jesdga95/basalt/blob/v0.8.0/docs/platforms.md) first.
 
-## Installation
-
-Use Bash. Run the build, runtime setup and model download under the account that will run the app. Only system package installation needs root. If you already have the AI repository, go straight to `Omarchy/OmaBasalt`.
+</details>
 
 ### 1. Build and install the desktop app
 
-On an up-to-date Omarchy system, install any missing build tools and dependencies. Set up the NVIDIA driver and Superwhisper separately before running a server.
+On an up-to-date Omarchy system, install the dependencies. The build uses CMake 3.21+, C++17 and Qt 6. The service scripts use Python 3.12+.
 
 ```bash
 sudo pacman -S --needed base-devel cmake git qt6-base qt6-declarative qt6-svg qt6-wayland \
-  python uv curl jq iproute2 libnotify adwaita-fonts woff2-font-awesome
+  python uv curl openssl jq iproute2 libnotify adwaita-fonts woff2-font-awesome
 ```
 
-To check out just this application from the AI repository, start in a directory where `AI` does not already exist.
+If you already have the AI repository, open `Omarchy/OmaBasalt`. Otherwise, check out just this folder from a directory where `AI` does not yet exist.
 
 ```bash
 git clone --filter=blob:none --sparse https://github.com/devino21/AI.git
@@ -61,9 +86,7 @@ git sparse-checkout set Omarchy/OmaBasalt
 cd Omarchy/OmaBasalt
 ```
 
-Start in the OmaBasalt 3.0 source directory containing `CMakeLists.txt` and `service/components.py`. Stop any active session before updating the installed service scripts.
-
-Build and run both test suites, then install the desktop entry, icon, commands and recovery unit.
+Run the following in Bash as your desktop user. If you're updating, stop the managed server first. The tests run offscreen without a model.
 
 ```bash
 (
@@ -78,40 +101,56 @@ export PATH="$HOME/.local/bin:$PATH"
 omabasalt --version
 ```
 
-Keep `~/.local/bin` on your PATH. The helper and desktop app expect this install prefix. Tests run offscreen and need no model. The recovery unit retries an interrupted dictation restore at login. It does not start inference at login.
+Expect `OmaBasalt 3.3.0`. Keep `~/.local/bin` on your PATH. The recovery unit retries an interrupted dictation restore at login. The model stays unloaded until you start it.
 
 ### 2. Install the Basalt runtime
 
-Open **Settings → Runtime** with **Ctrl + 4**. Select **Check GitHub** to refresh the list of [Basalt releases](https://github.com/jesdga95/basalt/releases). Checking is safe while the server runs. It only updates the list. OmaBasalt remembers the last successful check and makes no background update requests.
+Press **Super + Space** and open **OmaBasalt**. Choose **Settings → Runtime** (**Ctrl + 4**), select **Check GitHub**, choose a stable release and click **Install**. Choose **Use** for an already installed version. Stop the server before switching versions.
 
-1. Choose a version from the list, newest first. **Release notes** opens its GitHub page. OmaBasalt lists stable `vX.Y.Z` tags from 0.7.3 onward and skips drafts and prereleases. There is no upper version limit.
-2. Stop the server and choose **Install** for a new download or **Use** for an installed version. The app keeps each runtime under `~/.local/share/basalt/basalt-vX.Y.Z-linux-x64/`. Model downloads are separate.
-3. After switching, start the server and test a prompt. If a release has trouble with your model or settings, stop the server and choose **Roll back**. This rechecks the previous local version and switches back without a download. Runtime changes preserve your model selection, weights and inference settings.
-
-For a fresh installation or an upgrade from the terminal, run these commands as your desktop user. Run the upgrade only when the server is stopped.
+To install the newest stable release from the terminal instead, run the following.
 
 ```bash
-omabasalt-server runtime-check
 omabasalt-server runtime-upgrade
 omabasalt-server --version
 ```
 
+<details>
+<summary>Check releases, verify downloads, roll back or clean up old runtimes</summary>
+
+The [Runtime tab](docs/runtime.png) lists stable [Basalt releases](https://github.com/jesdga95/basalt/releases) from 0.7.3 onward. **Check GitHub** refreshes the list on demand, even during a session. **Release notes** opens the selected release. The cache in `~/.local/share/omabasalt/releases.json` is for display only.
+
+Each version lives in `~/.local/share/basalt/basalt-vX.Y.Z-linux-x64/`. Test a prompt after switching. **Roll back** rechecks the previous installed version without downloading it. **Clean up** asks before deleting all other runtimes, including the rollback copy. Model packs and settings live separately.
+
 | Command | Behavior |
 | --- | --- |
-| `omabasalt-server runtime-check` | Lists stable releases and flags unavailable downloads. |
-| `omabasalt-server runtime-upgrade` | Queries GitHub again and targets the highest stable version. An equal or newer installed selection stays in place. |
-| `omabasalt-server runtime-install 0.8.0` | Selects an exact version. Replace `0.8.0` with a listed version to upgrade or downgrade. An existing local copy works offline. |
-| `omabasalt-server runtime-rollback` | Returns to the runtime selected before the last switch. On older installations with no history, the closest older installed version is offered. |
+| `omabasalt-server runtime-check` | List stable releases and flag unavailable downloads. |
+| `omabasalt-server runtime-upgrade` | Check GitHub and select the newest stable release unless the current version is already as new or newer. |
+| `omabasalt-server runtime-install 0.8.0` | Select an exact version. An installed copy works offline. |
+| `omabasalt-server runtime-rollback` | Switch back to the previous runtime, or the closest older installed version if there is no history. |
+| `omabasalt-server runtime-clean` | **Delete** other versions and interrupted runtime downloads **without prompting**. Cleanup stops if an old version contains a model file. |
 
-**What gets verified?** The [installer](service/components.py) requires an official `basalt-vX.Y.Z-linux-x64.tar.gz` asset and checks the download against the SHA-256 supplied by GitHub for that asset. It fetches release metadata for each download. The cached list in `~/.local/share/omabasalt/releases.json` is only for display. This verifies file integrity and relies on the upstream publisher and GitHub for authenticity.
+The [installer](service/components.py) checks Basalt's [signed manifest](https://github.com/jesdga95/basalt/blob/v0.8.0/docs/release-manifest.md), then checks the archive size and SHA-256. For 0.7.3, which predates signed manifests, the installer pins the size and hash directly.
 
-OmaBasalt stages new files separately. It uses uv to set up the release’s locked Python dependencies or legacy requirements and CUDA 13 libraries. It checks the binary version, runs `basalt doctor --quiet` on 0.8.0 and later, and exercises a one-token mock completion and the activity API on loopback. This check leaves dictation alone and does not load a model. It cannot guarantee real inference with every future release. A failed download, checksum or compatibility check keeps the current runtime selected.
+OmaBasalt stages the runtime separately, installs the Python and CUDA dependencies with uv, checks the binary version and runs `basalt doctor --quiet` on 0.8.0 and later. It tests a mock completion and the activity API on loopback without loading weights or changing dictation. A failed check leaves the current version selected.
 
-![Runtime settings showing the active Basalt version, rollback option and model selection](docs/runtime.png)
+</details>
 
 ### 3. Get the model
 
-The default pack for a fresh installation is listed below. Review the [publisher’s model card](https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-Basalt) and terms before using it. This is the community SC117 abliterated variant of Qwen4.
+The default [SC117 pack](https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-Basalt) is a community variant of Qwen4-35B-A3B. Review the model card and terms before downloading it. Start or resume the **34.4 GB** transfer with this command.
+
+```bash
+omabasalt-server download
+```
+
+This downloads the pack without starting the server. Press **Ctrl + C** to pause and run the command again to resume. The helper verifies the SHA-256 of the completed `.part` file. A failed check leaves a `.bad` file for inspection.
+
+If you already have **OBLITERATUS**, you can keep using it. To switch packs, stop the server and select **Settings → Runtime → Use model** next to the installed pack you want.
+
+<details>
+<summary>Reuse a model, verify a manual download or switch packs from the terminal</summary>
+
+The [catalog](service/components.py) pins each file, revision, byte count and hash. For a new download, the helper checks for the remaining bytes plus 1 GiB of free space.
 
 | Property | Required value |
 | --- | --- |
@@ -121,19 +160,11 @@ The default pack for a fresh installation is listed below. Review the [publisher
 | Size | 34,384,266,513 bytes (34.4 GB) |
 | SHA-256 | `75c5399dafda59944137ffc470882b0e9fb006957697ee32deadefb84ed36edf` |
 
-**Fresh download or resume**
+**Switch packs from the terminal.** With the server stopped, use `omabasalt-server use-sc117` or `omabasalt-server use-obliteratus`. The previous pack stays on disk. To download the [original OBLITERATUS pack](https://huggingface.co/geoffsym/OBLITERATUS_Qwen4-35B-A3B-OBLITERATED-basalt), run `omabasalt-server download obliteratus`. Each pack takes about 34.4 GB.
 
-```bash
-omabasalt-server download
-```
+**Manual download or reuse.** Create the directory with `mkdir -p ~/.local/share/basalt/models` and place the existing or manually downloaded SC117 file there. Keep the exact filename above.
 
-This command only downloads the model. You can interrupt it with **Ctrl+C** and run it again to resume the `.part` file. The helper verifies SHA-256 before moving the file into place. A failed checksum leaves a `.bad` file for inspection. The [model catalog](service/components.py) pins the URL, byte count and hash.
-
-**Upgrading from OBLITERATUS?** If that is your only model, the manager keeps it available on upgrade. To switch after downloading SC117, stop the server, then choose **Settings → Runtime → SC117 → Use model** or run `omabasalt-server use-sc117`. The previous pack stays on disk. Use `omabasalt-server use-obliteratus` to switch back. To get a fresh copy of the [original pack](https://huggingface.co/geoffsym/OBLITERATUS_Qwen4-35B-A3B-OBLITERATED-basalt), use `omabasalt-server download obliteratus`. Each pack needs another 34.4 GB.
-
-**Already have the pack?** Use the exact path above. For a manual download, create the directory with `mkdir -p ~/.local/share/basalt/models`, open the pinned file link, select **Download** and place the file in that directory. Keep the original filename. A browser may append a duplicate suffix. Check for that before downloading another copy.
-
-**Verify any existing or manually supplied file.** The download command skips a final file that already exists. The status field `installed` checks the file size only. If the checksum fails, move the file aside before retrying. A complete checksum read can take a while.
+**Verify any existing or manually supplied file.** The downloader skips an existing final file of the expected size. The status field `installed` checks the file size only. If the checksum fails, move the file aside before retrying. A complete checksum read can take a while.
 
 ```bash
 model="$HOME/.local/share/basalt/models/Qwen4-35B-A3B-abliterated-NVFP4.basalt"
@@ -141,78 +172,35 @@ printf '%s  %s\n' 75c5399dafda59944137ffc470882b0e9fb006957697ee32deadefb84ed36e
 omabasalt status --json | jq '{installed, state, ready, sw, recovery}'
 ```
 
-Expect `OK` and `installed: true`. Before the first start, `state: "inactive"` and `ready: false` are normal.
+Expect `OK`. The `installed` field refers to the selected pack. Before the first start, `state: "inactive"` and `ready: false` are normal.
 
-<details>
-<summary>Can I use another model or reuse a pack on another disk?</summary>
-
-For an identical verified file on a different local disk, copy the file to the models directory above. Prefer a regular file at the expected path. Use the exact filename for the selected pack.
-
-For a different compatible Basalt pack, see the [upstream model guides](https://github.com/jesdga95/basalt/tree/v0.8.0/docs/models). Run it as a foreground session with `omabasalt-server /absolute/path/to/other.basalt`. This still switches dictation to Cloud. Stop it with **Ctrl+C**. Other packs use a separate launch path with their own defaults. The desktop model label, settings and history are designed for the two catalog packs. Renaming a GGUF, a Safetensors file or another pack cannot convert it.
+**Other packs.** Start a [compatible Basalt pack](https://github.com/jesdga95/basalt/tree/v0.8.0/docs/models) with `omabasalt-server /absolute/path/to/other.basalt` and stop it with **Ctrl + C**. This foreground session follows the saved [Superwhisper offload](#superwhisper-offload) setting but has its own serving defaults. The desktop label, controls and history are designed for the two catalog packs. Renaming a GGUF or Safetensors file cannot convert it.
 
 </details>
 
 ## First chat
 
-1. Press **Super + Space**, search for **OmaBasalt** and open it. A fresh installation shows [Stopped](docs/start.png). Opening the window reconnects to a session if one exists.
-2. Check **Settings → Service**. Leave **Listen address** at `127.0.0.1` for local use. You can also set **Stop when idle** here.
-3. Finish any dictation, then choose **Start server**. Watch the service log while the pack loads. **Open chat** becomes available when the model is ready.
-4. Select **Open chat** and try a short prompt such as “Name three moons of Jupiter.” Return to the dashboard to see tokens per second, memory use and the active client. **History** shows the last 12 completions.
-5. Select **Stop server** to free model memory and restore the previous local dictation mode. Check the Superwhisper tile. Closing the browser alone leaves the server running.
+1. **Choose who can connect.** Open [Settings → Service](docs/service.png) with **Ctrl + 3**. For the setup in the tour, set **Listen address** to `127.0.0.1`. Review **Superwhisper offload** and **Stop when idle**, then choose **Save** if you made changes.
+2. **Check GPU memory.** On the dashboard, select **Free up** or press **Ctrl + G** to [see which programs are using VRAM](#free-gpu-memory). Basalt allocates GPU memory at startup.
+3. **Start the server.** Finish any dictation, then click **Start server**. Follow the service log until the dashboard shows **Running** and **Open chat** becomes available.
+4. **Ask a question.** Click **Open chat**. In the Basalt console, select **Chat**, enter `Name three moons of Jupiter.` and press **Enter**.
+5. **Watch the reply.** Return to OmaBasalt during generation to see tokens per second, the active client and the queue. After the reply finishes, open **History** to compare the last 12 requests. The desktop tracker stores counts and timings in memory without saving prompt text.
+6. **Stop the server.** Click **Stop server** to release the model's memory. If offload moved dictation to Cloud, check the Superwhisper tile for your previous local mode.
 
-When closing the manager, **Keep running** leaves the model loaded and Superwhisper in Cloud mode. **Stop & close** shuts down the managed session. Unloading a previously loaded model from the browser or reaching the configured idle timeout also ends the session.
-
-## Agent checklist
-
-A desktop installation, a verified model and a responding server are three separate milestones. Use this checklist when installing on someone else's machine.
-
-- [ ] Identify the desktop account, GPU, driver, available disk and current Superwhisper mode. Report incompatible hardware before fetching large files. Never include credentials in a report.
-- [ ] Check for a running session with `omabasalt status --json` if the app is installed. Preserve existing settings and leave an existing session alone.
-- [ ] Build and run both test suites. Confirm `omabasalt --version`, `omabasalt-server --version`, `omabasalt-server runtime-check` and `systemctl --user is-enabled omabasalt-restore.service`.
-- [ ] Look for the exact pack first. Validate its SHA-256. If absent, account for the 34.4 GB transfer and use the [model download instructions](#3-get-the-model). Report a missing or corrupt model explicitly.
-- [ ] Keep loopback access unless the user requests LAN access. Start a test session only when the user wants it and understands the Cloud dictation change.
-- [ ] For a live test, wait for `ready: true`, run the API check below, then stop only the session you started unless the user wants it left running. Verify `recovery: false` and the expected dictation mode.
-- [ ] Report what was installed, the model verification result, whether a live response was tested, and the final service and dictation state.
-
-### Terminal and API
-
-| Command | Effect |
-| --- | --- |
-| `omabasalt` | Open the manager |
-| `omabasalt status --json` | Inspect the session without starting it |
-| `omabasalt start` | Request a background start and switch dictation to Cloud |
-| `omabasalt restart` | Apply saved options to a new session |
-| `omabasalt stop` | Stop the managed session and run the restore hook |
-| `omabasalt-server download` | Fetch or resume SC117 |
-| `omabasalt-server restore` | Retry a pending restore while the server is stopped |
-| `omabasalt-server` | Run a foreground session tied to the terminal |
-
-`active` means the service is running. Wait for `ready: true` before sending a request. The default browser address is `http://127.0.0.1:8080/`. Click the dashboard footer to copy the OpenAI-compatible base URL with `/v1`. Adjust the port if you changed it.
-
-```bash
-omabasalt status --json | jq '{state, installed, ready, percent, port, sw, recovery}'
-base=http://127.0.0.1:8080
-curl -fsS "$base/health" | jq '{service, loaded}'
-curl -fsS "$base/v1/models" | jq '.data[].id'
-```
-
-Once the model is loaded, send a short local request. The SC117 alias below is the default. When switching models, update clients to use the alias from `/v1/models`. The original OBLITERATUS pack still uses `qwen4-35b-a3b-obliterated`.
-
-```bash
-curl --fail-with-body -sS http://127.0.0.1:8080/v1/chat/completions \
-  -H 'Content-Type: application/json' \
-  -d '{"model":"qwen4-35b-a3b-sc117","messages":[{"role":"user","content":"Name three moons of Jupiter."}],"stream":false}' \
-  | jq '.choices[0].message.content'
-```
+Closing the browser leaves the server running. Closing OmaBasalt gives you **Keep running** or **Stop & close**. If you keep the session running, offload stays active too. Using **Unload** in the browser after the model loads also ends the session, as does the configured idle timeout.
 
 ## Screenshots
 
-Click any image to inspect the full-size capture.
+Open any screenshot at full size. The dashboard reports system-wide memory use. The graph shows aggregate generation speed over the last minute. Scroll up to pause the log and select **Follow** to resume. Clearing the view leaves the system journal intact.
 
 | [Dashboard](preview.png) | [Request history](docs/history.png) |
 | --- | --- |
-| [![Running model with memory gauges, generation graph and service log](preview.png)](preview.png) | [![Recent requests with client, endpoint, token counts and decode speed](docs/history.png)](docs/history.png) |
-| Follow the last minute of generation and see the active source and queue depth. | Compare completed requests without storing prompts in the desktop tracker. |
+| [![Running model, memory gauges, generation graph and service log](preview.png)](preview.png) | [![Recent clients, endpoints, token counts and decode speeds](docs/history.png)](docs/history.png) |
+| [GPU memory](docs/vram.png) | [Runtime and model selection](docs/runtime.png) |
+| [![Programs using GPU memory, largest first](docs/vram.png)](docs/vram.png) | [![Basalt versions, rollback and available model packs](docs/runtime.png)](docs/runtime.png) |
+
+<details>
+<summary>View the Engine, Sampling, Service and stopped screens</summary>
 
 | [Engine](docs/engine.png) | [Sampling](docs/sampling.png) |
 | --- | --- |
@@ -221,20 +209,129 @@ Click any image to inspect the full-size capture.
 
 | [Service](docs/service.png) | [Stopped](docs/start.png) |
 | --- | --- |
-| [![Local address, port, idle timer, browser preference and dictation recovery](docs/service.png)](docs/service.png) | [![Stopped server with the model available and local dictation restored](docs/start.png)](docs/start.png) |
-| Change the port, set an idle timeout or open chat automatically. | Start a new session or check memory use before loading the model. |
+| [![Listen address, API key, port, idle timer, browser preference, Superwhisper offload and dictation recovery](docs/service.png)](docs/service.png) | [![Stopped server with the model available and local dictation restored](docs/start.png)](docs/start.png) |
+| Choose who can connect, set an API key, and decide whether dictation moves to Cloud. | Start a new session or check memory use before loading the model. |
 
-**Runtime and model choices** are saved in `~/.local/share/omabasalt/components.json` immediately. **Settings** are saved in `~/.local/share/omabasalt/desk.json`. Use **Save** for the next start or **Save & restart** to apply changes to a running session. The [option schema](service/options.json) lists defaults and allowed values. Runtime files and model weights live separately in `~/.local/share/basalt/`.
+</details>
 
-**Monitoring** shows system-wide hardware usage. The chart displays aggregate generation speed. Scroll up in the log to pause, then choose **Follow** to resume. Clearing the view leaves the system journal intact. Request history lives in memory for the managed server's lifetime. Basalt's web console has a separate request monitor.
+## Settings
+
+| Tab | What you can change |
+| --- | --- |
+| [Engine](docs/engine.png) | Context window, cache precision, GPU and RAM reserves, image input and parallel requests |
+| [Sampling](docs/sampling.png) | Reasoning effort, temperature, Top P, Min P, Top K and penalties |
+| [Service](docs/service.png) | Network access, API key, port, idle shutdown, browser launch and dictation offload |
+| [Runtime](docs/runtime.png) | Basalt version and model pack |
+
+**Save** applies changes on the next start. **Save & restart** applies them now. Runtime and model choices take effect immediately while stopped. See the [option schema](service/options.json) for defaults and ranges.
+
+### Free GPU memory
+
+Press **Ctrl + G** or choose **Free up** on the GPU card. The list groups helper processes by app and shows the largest users first. Check window titles to tell similar programs apart. If the model is already running, restart the server to use newly available memory.
+
+**Save your work before choosing Kill.** After confirmation, OmaBasalt asks the app to close and forces it to quit after 10 seconds if needed. Closing a terminal can also end commands running inside it. The CLI command `omabasalt-server vram-kill PID` skips the confirmation.
+
+Superwhisper has **Unload** instead. It releases its local models and keeps the app running. Desktop components, OmaBasalt itself, other users' apps and the managed server are protected. Use **Stop server** for the model.
+
+### Superwhisper offload
+
+With offload on, starting the server switches local Superwhisper dictation to Cloud to make room on the GPU. This requires a signed-in Superwhisper account with Cloud access. Stopping the server restores the previous local mode.
+
+Turn off **Settings → Service → Superwhisper offload** to keep your current mode or use OmaBasalt without Superwhisper. The app still retries a pending restore from an interrupted session. If local dictation and Qwen compete for GPU memory, raise **GPU reserve** under **Engine**.
 
 ### Network access
 
-Loopback is the default. **Settings → Service → Listen address → 0.0.0.0 · LAN** binds all interfaces. The [server adapter](service/desk_server.py) allows direct clients from the specific **192.168.68.0/22** subnet configured in this build. It does not discover your network or change firewall rules.
+Choose **Settings → Service → Listen address**. The default port is `8080`. The server uses plain HTTP. Keep it on a trusted network and avoid forwarding this port to the internet.
 
-LAN clients can run inference over plain HTTP without an API key. Only use this on a trusted network with matching firewall restrictions. Avoid public port forwarding. A local reverse proxy can make remote users appear local to the adapter. If the subnet is wrong for your environment, keep loopback selected.
+| Listen address | Who can connect |
+| --- | --- |
+| **0.0.0.0 · Anyone** (default) | Every device that can reach this computer, including over a VPN |
+| **0.0.0.0 · LAN** | This computer and the specific `192.168.68.0/22` subnet in the [option schema](service/options.json) |
+| **127.0.0.1** | This computer only |
 
-### Keyboard shortcuts
+**Require a key** by entering 1–256 printable ASCII characters without spaces in **API key**. Choose **Save** or **Save & restart**. All clients, including local ones, then need the key. Use the key button in the footer to copy it. The chat page asks once per browser tab. **Reset defaults** keeps the key. Clearing the field removes the requirement after restart.
+
+<details>
+<summary>Remote clients, key files and settings on disk</summary>
+
+OmaBasalt leaves firewall rules alone. Check the selected address, port and firewall if a trusted client cannot connect. Without a key, use the server's IP address or hostname. The [server adapter](service/desk_server.py) allows remote inference, model listings and metrics. Model unloading and the desktop activity view are local. A proxy on the same computer can make remote clients appear local.
+
+The app stores settings in `~/.local/share/omabasalt/desk.json`, component choices in `components.json` and the key separately in `api-key`. Runtimes and models live under `~/.local/share/basalt/`. A running server retains its own key until restart. The `keyFile` field in `omabasalt status --json` identifies that copy.
+
+To set a new key over SSH, run the following as the desktop user. This replaces any saved key. Restart the server with `omabasalt restart` when you are ready to switch clients.
+
+```bash
+(
+  set -eu
+  cd "$HOME/.local/share/omabasalt"
+  key=$(mktemp ./api-key.XXXXXX)
+  openssl rand -hex 24 > "$key"
+  mv "$key" api-key
+)
+```
+
+</details>
+
+## Terminal and API
+
+Click the dashboard footer to copy the OpenAI-compatible base URL. At the default port, use `http://127.0.0.1:8080/v1` for API clients and `http://127.0.0.1:8080/` for the browser. The SC117 alias is `qwen4-35b-a3b-sc117`. OBLITERATUS uses `qwen4-35b-a3b-obliterated`.
+
+```bash
+omabasalt status --json | jq '{state, installed, ready, percent, port, sw, recovery}'
+```
+
+Wait for `ready: true` before sending requests. The service can be active while it loads the model.
+
+<details>
+<summary>Send a test prompt with curl</summary>
+
+This Bash example uses the running server's port and asks it for the model ID. If authentication is enabled, it reads the active key without printing it. Clients send the key in the `Authorization: Bearer <key>` header.
+
+```bash
+(
+  set -euo pipefail
+  status=$(omabasalt status --json)
+  jq -e '.ready == true' <<<"$status" >/dev/null
+  base="http://127.0.0.1:$(jq -r '.port' <<<"$status")"
+  key_file=$(jq -r '.keyFile // empty' <<<"$status")
+  basalt_api() {
+    if [[ -n "$key_file" ]]; then
+      curl -fsS -H @<(printf 'Authorization: Bearer %s\n' "$(<"$key_file")") "$@"
+    else
+      curl -fsS "$@"
+    fi
+  }
+  basalt_api "$base/health" | jq '{service, loaded}'
+  model=$(basalt_api "$base/v1/models" | jq -er '.data[0].id')
+  jq -n --arg model "$model" \
+    '{model: $model, messages: [{role: "user", content: "Name three moons of Jupiter."}], stream: false}' |
+    basalt_api "$base/v1/chat/completions" \
+      -H 'Content-Type: application/json' --data-binary @- |
+    jq -r '.choices[0].message.content'
+)
+```
+
+</details>
+
+<details>
+<summary>Show terminal commands</summary>
+
+| Command | Effect |
+| --- | --- |
+| `omabasalt` | Open the manager |
+| `omabasalt status --json` | Inspect the session without starting it |
+| `omabasalt start` | Request a background start. With offload on, this moves dictation to Cloud |
+| `omabasalt restart` | Apply saved options to a new session |
+| `omabasalt stop` | Stop the managed session and run the restore hook |
+| `omabasalt-server download` | Fetch or resume SC117 |
+| `omabasalt-server restore` | Retry a pending restore while the server is stopped |
+| `omabasalt-server vram` | List the programs that use GPU memory. Add `--json` for scripts |
+| `omabasalt-server vram-kill PID` | End one of them without asking. Unsaved work in it is lost |
+| `omabasalt-server` | Run a foreground session tied to the terminal |
+
+</details>
+
+## Keyboard shortcuts
 
 | Keys | Action |
 | --- | --- |
@@ -244,23 +341,32 @@ LAN clients can run inference over plain HTTP without an API key. Only use this 
 | **Ctrl + S** | Save settings |
 | **Ctrl + Z** / **Ctrl + Shift + Z** | Undo / redo edits |
 | **Ctrl + M** | Show request history |
+| **Ctrl + G** | Show what uses GPU memory |
 | **Ctrl + F** / **Ctrl + L** | Filter / expand the log |
 | **F1** or **Ctrl + ?** | Show shortcuts |
 | **Ctrl + Q** or **Ctrl + W** | Close the window |
 
 ## Troubleshooting
 
+<details>
+<summary>Resolve model, runtime, connection and dictation problems</summary>
+
 | Symptom | What to check |
 | --- | --- |
 | Model missing or incomplete | Verify the filename, directory, size and checksum in [step 3](#3-get-the-model). A `.part` file can resume. Move an invalid final file aside before retrying. |
-| Release unavailable | Check GitHub for the Linux x64 archive and SHA-256. Select an earlier release if either is missing. |
+| Release unavailable | Check GitHub for the Linux x64 archive, `release.json` and `release.json.minisig`. Select an earlier release if one is missing. Version 0.7.3 uses a pinned hash instead. |
+| Signature or manifest refused | OmaBasalt could not verify the download. Keep the current runtime and check the release files before retrying. |
+| Another device can't connect | Check **Listen address** and the firewall under [Network access](#network-access). A running server uses a changed setting after a restart. |
+| Client gets 401 | The server requires an [API key](#network-access). Copy it with the key button in the footer. |
+| Client gets 403 about the host | Without a key, connect to the IP address or hostname of the server. Set an API key to use another name. |
+| No usable API key | `~/.local/share/omabasalt/api-key` is empty, unreadable or holds spaces. Enter a key in **Settings → Service** or delete the file to run without one. |
 | GitHub check failed | Check connectivity and try again later if GitHub rate-limited the request. Locally installed versions and rollback remain available. |
 | Runtime validation failed | Inspect the log. A future release may change its package layout, CUDA requirements or server API. Keep the working release or choose a compatible version. |
 | Model hash mismatch | Keep the failed file separate. Confirm the pinned revision and available space, then repeat the download. Never run a file with a failed hash. |
 | Missing CUDA library or Python module | Check the exact runtime directory and its `.venv`. Check `omabasalt-server --version` and, on 0.8.0 or later, `omabasalt-server doctor`. The CUDA libraries belong under `nvidia/cu13/lib` in that environment. |
-| Server starts but never becomes ready | Check the log and GPU driver. Try an 8,192-token context and one parallel request. Close other GPU-heavy applications or use **Reset defaults** and save. |
+| Server starts but never becomes ready | Check the log and GPU driver. Try an 8,192-token context and one parallel request. Close other GPU-heavy applications with [**Free up**](#free-gpu-memory) or use **Reset defaults** and save. |
 | Address already in use | Check `ss -ltnp` for the configured port. Choose a different port under **Service** and update clients. |
-| Superwhisper busy or Cloud unavailable | Finish dictating and verify sign-in, Cloud access and service readiness. The managed server requires this integration. |
+| Superwhisper busy or Cloud unavailable | Finish dictating and verify sign-in, Cloud access and service readiness. To start without Cloud, turn off [Superwhisper offload](#superwhisper-offload). |
 | Dictation stays in Cloud after stopping | If the previous mode was local, check `recovery` and choose **Settings → Service → Retry restore**. Keep `~/.local/share/omabasalt/restore-mode` intact until recovery succeeds. |
 | CMake references another checkout | Choose a fresh local `OMABASALT_BUILD_DIR` and use it for both `bash bin/test` and `cmake --install`. |
 
@@ -271,10 +377,28 @@ journalctl --user -u omabasalt-session.service -n 80 --no-pager
 journalctl --user -u omabasalt-restore.service -n 40 --no-pager
 ```
 
+</details>
+
+## Agent checklist
+
+<details>
+<summary>Install and verify OmaBasalt for another user</summary>
+
+- [ ] Identify the desktop account, GPU, driver, available disk and current Superwhisper mode. Report incompatible hardware before fetching large files. Never include credentials in a report.
+- [ ] Check for a running session with `omabasalt status --json` if the app is installed. Preserve existing settings and leave an existing session alone.
+- [ ] Build and run both test suites. Confirm `omabasalt --version`, `omabasalt-server --version`, `omabasalt-server runtime-check` and `systemctl --user is-enabled omabasalt-restore.service`.
+- [ ] Look for the exact pack first. Validate its SHA-256. If absent, account for the 34.4 GB transfer and use the [model download instructions](#3-get-the-model). Report a missing or corrupt model explicitly.
+- [ ] Tell the user that all reachable devices have access by default. Set `127.0.0.1` for local access or set a key to require authentication. Never put a key in a report. Start a test session only when the user wants it and understands the Cloud dictation change or has turned off **Superwhisper offload**.
+- [ ] For a live test, wait for `ready: true`, run the [API check](#terminal-and-api), then stop only the session you started unless the user wants it left running. Verify `recovery: false` and the expected dictation mode.
+- [ ] Never run `omabasalt-server vram-kill` for a program the user didn't choose. It doesn't ask, and unsaved work is lost.
+- [ ] Report what was installed, the model verification result, whether a live response was tested, and the final service and dictation state.
+
+</details>
+
 ## Project files and licensing
 
 - [Qt Quick interface](src/Main.qml) and [desktop backend](src/backend.cpp)
-- [Model downloader and session manager](service/omabasalt-server), [request tracking](service/desk_server.py) and [recovery unit](service/omabasalt-restore.service)
+- [Model downloader and session manager](service/omabasalt-server), [runtime and model catalog](service/components.py), [GPU memory tools](service/vram.py), [request tracking](service/desk_server.py) and [recovery unit](service/omabasalt-restore.service)
 - [Tests](tests/) and [CMake install rules](CMakeLists.txt)
 
 OmaBasalt is distributed under the [MIT license](LICENSE). The Basalt engine, model weights, CUDA libraries and Superwhisper are distributed separately under their respective terms.

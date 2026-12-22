@@ -29,10 +29,13 @@ ApplicationWindow {
     readonly property color bad: theme.colors.red
     readonly property int base: backend.textSize
     readonly property int gap: width < 900 ? 15 : 24
+    readonly property int fieldWidth: 204
     readonly property var info: backend.stats
     readonly property var draft: backend.options
     readonly property var current: info.config || draft
     readonly property bool live: ["active", "activating", "deactivating"].includes(info.state)
+    // Whether dictation moves to the cloud in this session, or in the next one while stopped.
+    readonly property bool offload: info.offload ?? draft["superwhisper-offload"] ?? true
     readonly property bool ready: live && !!info.ready && !busy
     readonly property bool busy: !!backend.action || info.state === "deactivating"
     readonly property int port: (live ? info.port : 0) || draft.port
@@ -70,6 +73,7 @@ ApplicationWindow {
         fade.restart();
     }
     readonly property bool canStart: !!info.installed && info.runtimeReady !== false
+    readonly property var unusedVersions: info.unused || []
     function mainAction() {
         if (!busy && info.state && (live || canStart))
             backend.run(live ? "stop" : "start");
@@ -92,6 +96,9 @@ ApplicationWindow {
     function format(n: real, d: int): string {
         const lang = translator.language;
         return n.toLocaleString(Qt.locale(), "f", d);
+    }
+    function memory(mib: real): string {
+        return mib < 1024 ? format(mib, 0) + " MiB" : format(mib / 1024, 1) + " GiB";
     }
     function copy(s: string) {
         backend.copy(s);
@@ -210,13 +217,17 @@ ApplicationWindow {
         onActivated: win.bigLog = !win.bigLog
     }
     Shortcut {
+        sequence: "Ctrl+G"
+        onActivated: vramBox.open()
+    }
+    Shortcut {
         sequence: "Ctrl+M"
-        enabled: !exitBox.visible && !help.visible && !discard.visible
+        enabled: !exitBox.visible && !help.visible && !discard.visible && !cleanBox.visible
         onActivated: historyBox.visible ? historyBox.close() : historyBox.open()
     }
     Shortcut {
         sequence: "Escape"
-        enabled: !exitBox.visible && !help.visible && !discard.visible && !historyBox.visible
+        enabled: !exitBox.visible && !help.visible && !discard.visible && !cleanBox.visible && !historyBox.visible
         onActivated: {
             if (win.configuring)
                 win.leaveSettings();
@@ -409,19 +420,30 @@ ApplicationWindow {
             Layout.rightMargin: 20
             Layout.bottomMargin: 16
             wrapMode: Text.Wrap
-            text: qsTr("This release needs a Linux x64 archive with a SHA-256 checksum.")
+            text: qsTr("This release needs a Linux x64 archive and Basalt's signature.")
         }
         RowLayout {
-            visible: !!win.info.previous
+            visible: !!win.info.runtimeReady || !!win.info.previous
             Layout.leftMargin: 20
             Layout.rightMargin: 20
             Layout.bottomMargin: 16
+            spacing: 12
             Small {
                 Layout.fillWidth: true
-                text: qsTr("Previous runtime available locally")
+                wrapMode: Text.Wrap
+                text: win.unusedVersions.length ? qsTr("Also installed: %1").arg(win.unusedVersions.join(", ")) :
+                      qsTr("No other versions installed")
+            }
+            Btn {
+                objectName: "cleanRuntimes"
+                text: qsTr("Clean up")
+                hint: qsTr("Delete every version except the one in use.")
+                enabled: !!win.info.runtimeReady && win.unusedVersions.length > 0 && !win.busy
+                onClicked: cleanBox.open()
             }
             Btn {
                 objectName: "rollbackRuntime"
+                visible: !!win.info.previous
                 text: qsTr("Roll back to %1").arg(win.info.previous || "…")
                 enabled: panel.stopped
                 onClicked: backend.run("runtime-rollback")
@@ -572,6 +594,9 @@ ApplicationWindow {
         property color tint: win.accent
         property real ratio: 0
         property string note
+        property string more
+        property string moreHint
+        signal opened
         Layout.fillWidth: true
         Layout.preferredWidth: 1
         Layout.fillHeight: true
@@ -605,6 +630,14 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     Layout.alignment: Qt.AlignVCenter
                     Layout.topMargin: 4
+                }
+                Btn {
+                    objectName: "more"
+                    visible: !!stat.more
+                    text: stat.more
+                    hint: stat.moreHint
+                    h: 28
+                    onClicked: stat.opened()
                 }
             }
             Item {
@@ -720,7 +753,7 @@ ApplicationWindow {
                     font.pixelSize: win.base + 11
                 }
                 Mono {
-                    text: "v3.0   /   Basalt " + (win.info.runtimeReady ? win.info.runtime : "—")
+                    text: "v3.3   /   Basalt " + (win.info.runtimeReady ? win.info.runtime : "—")
                     visible: win.width > 810
                     Layout.topMargin: 5
                 }
@@ -884,6 +917,10 @@ ApplicationWindow {
                             Layout.maximumHeight: win.height < 680 ? 92 : 112
                             spacing: 12
                             Stat {
+                                objectName: "gpuCard"
+                                more: qsTr("Free up")
+                                moreHint: qsTr("What uses GPU memory")
+                                onOpened: vramBox.open()
                                 glyph: "\uf2db"
                                 caption: win.info.card || qsTr("GPU memory")
                                 primary: win.info.vramTotal ? win.format(win.info.vram, 1) : "—"
@@ -900,11 +937,12 @@ ApplicationWindow {
                                 ratio: win.info.ramTotal ? win.info.ram / win.info.ramTotal : 0
                             }
                             Stat {
+                                objectName: "dictation"
                                 glyph: "\uf130"
                                 caption: "Superwhisper"
                                 tint: win.info.sw === "cloud" ? win.accent : win.good
                                 primary: win.info.sw === "cloud" ? qsTr("Cloud") : win.info.sw === "offline" ? qsTr("Offline") : win.info.sw === "offline_lite" ? qsTr("Offline Lite") : win.info.sw === "off" ? qsTr("Off") : "—"
-                                note: win.info.sw === "cloud" ? qsTr("Dictation uses the internet") : qsTr("Uses Cloud while running")
+                                note: win.info.sw === "cloud" ? qsTr("Dictation uses the internet") : win.offload ? qsTr("Uses Cloud while running") : qsTr("Unchanged while running")
                             }
                         }
                         Surface {
@@ -1267,12 +1305,12 @@ ApplicationWindow {
                                             Layout.leftMargin: 20
                                             Layout.fillWidth: true
                                             Txt {
-                                                text: "Superwhisper"
+                                                text: qsTr("Restore dictation")
                                                 font.weight: Font.DemiBold
                                             }
                                             Small {
                                                 Layout.fillWidth: true
-                                                text: qsTr("Switches to Cloud on start and restores your previous local mode on stop.")
+                                                text: qsTr("Retry a pending restoration after a failed shutdown.")
                                                 wrapMode: Text.Wrap
                                             }
                                         }
@@ -1280,7 +1318,6 @@ ApplicationWindow {
                                             text: qsTr("Retry restore")
                                             enabled: !win.live && !win.busy && !!win.info.recovery
                                             onClicked: backend.run("restore")
-                                            hint: qsTr("Retry a pending restoration after a failed shutdown.")
                                             Layout.rightMargin: 20
                                         }
                                     }
@@ -1342,6 +1379,16 @@ ApplicationWindow {
                     caption: win.accent
                     onClicked: win.copy(win.lanUrl)
                 }
+                Btn {
+                    objectName: "copyKey"
+                    visible: !!backend.clientKey
+                    glyph: "\uf084"
+                    hint: qsTr("Copy API key")
+                    ghost: true
+                    h: 30
+                    caption: win.accent
+                    onClicked: win.copy(backend.clientKey)
+                }
                 Item {
                     Layout.fillWidth: true
                 }
@@ -1359,24 +1406,25 @@ ApplicationWindow {
         }
     }
 
-    readonly property var groups: [[["max-context", qsTr("Context window"), qsTr("Maximum tokens shared by the prompt and reply.")], ["kv", qsTr("KV cache"), qsTr("Lower precision leaves more memory for model weights.")], ["vram-reserve-mib", qsTr("GPU reserve · MiB"), qsTr("Leave room for the desktop and GPU operations.")], ["ram-reserve-mib", qsTr("RAM reserve · MiB"), qsTr("System memory kept available for other applications.")], ["ple-io", qsTr("Embedding table"), qsTr("Direct reads from disk. RAM pins about 11 GiB in memory.")], ["vision", qsTr("Image input"), qsTr("Dynamic loads the vision encoder when an image arrives.")], ["spec", qsTr("Draft window"), qsTr("Number of tokens to verify at once. Zero disables drafting.")], ["max-running", qsTr("Parallel requests"), qsTr("More slots use more memory. Excess requests queue.")]], [["reasoning-effort", qsTr("Reasoning effort"), qsTr("Default thinking depth when a client leaves it unspecified.")], ["temperature", qsTr("Temperature"), qsTr("Higher values make the output more varied.")], ["top-p", "Top P", qsTr("Keep tokens up to this cumulative probability.")], ["min-p", "Min P", qsTr("Prune unlikely tokens relative to the leading choice.")], ["top-k", "Top K", qsTr("Limit choices to the K most likely tokens. Zero disables the limit.")], ["presence-penalty", qsTr("Presence penalty"), qsTr("Positive values encourage new topics.")], ["repetition-penalty", qsTr("Repetition penalty"), qsTr("Values above one discourage repeated phrases.")]], [["access", qsTr("Listen address"), qsTr("0.0.0.0 allows local use and LAN clients on %1 without an API key.").arg(backend.schema.access[1][1])], ["port", qsTr("Server port"), qsTr("LAN access requires a matching firewall rule.")], ["idle-unload", qsTr("Stop when idle"), qsTr("Unload the model and restore dictation after inactivity.")], ["open-chat", qsTr("Open chat on start"), qsTr("Launch the browser when the model is ready.")]]]
+    readonly property var groups: [[["max-context", qsTr("Context window"), qsTr("Maximum tokens shared by the prompt and reply.")], ["kv", qsTr("KV cache"), qsTr("Lower precision leaves more memory for model weights.")], ["vram-reserve-mib", qsTr("GPU reserve · MiB"), qsTr("Leave room for the desktop and GPU operations.")], ["ram-reserve-mib", qsTr("RAM reserve · MiB"), qsTr("System memory kept available for other applications.")], ["ple-io", qsTr("Embedding table"), qsTr("Direct reads from disk. RAM pins about 11 GiB in memory.")], ["vision", qsTr("Image input"), qsTr("Dynamic loads the vision encoder when an image arrives.")], ["spec", qsTr("Draft window"), qsTr("Number of tokens to verify at once. Zero disables drafting.")], ["max-running", qsTr("Parallel requests"), qsTr("More slots use more memory. Excess requests queue.")]], [["reasoning-effort", qsTr("Reasoning effort"), qsTr("Default thinking depth when a client leaves it unspecified.")], ["temperature", qsTr("Temperature"), qsTr("Higher values make the output more varied.")], ["top-p", "Top P", qsTr("Keep tokens up to this cumulative probability.")], ["min-p", "Min P", qsTr("Prune unlikely tokens relative to the leading choice.")], ["top-k", "Top K", qsTr("Limit choices to the K most likely tokens. Zero disables the limit.")], ["presence-penalty", qsTr("Presence penalty"), qsTr("Positive values encourage new topics.")], ["repetition-penalty", qsTr("Repetition penalty"), qsTr("Values above one discourage repeated phrases.")]], [["access", qsTr("Listen address"), qsTr("Anyone allows every device that can reach this computer. LAN allows only %1.").arg(backend.schema.access[1][1])], ["api-key", qsTr("API key"), qsTr("Optional. Clients then have to send it. Leave it empty to allow access without a key.")], ["port", qsTr("Server port"), qsTr("LAN access requires a matching firewall rule.")], ["idle-unload", qsTr("Stop when idle"), qsTr("Unload the model after inactivity.")], ["open-chat", qsTr("Open chat on start"), qsTr("Launch the browser when the model is ready.")], ["superwhisper-offload", qsTr("Superwhisper offload"), qsTr("Dictation uses Cloud while the server runs, so the model gets its GPU memory. Your local mode comes back when it stops.")]]]
     component SettingRow: Item {
         id: setting
         required property var entry
         readonly property string field: entry[0]
-        readonly property var rule: backend.schema[field]
+        readonly property var rule: backend.schema[field] || []
         readonly property var value: win.draft[field]
         readonly property bool choice: rule.length === 2
-        readonly property bool toggle: field === "open-chat"
-        readonly property bool integer: !choice && rule[3] >= 1
+        readonly property bool numeric: rule.length === 4
+        readonly property bool toggle: typeof rule[0] === "boolean"
+        readonly property bool integer: numeric && rule[3] >= 1
         function display(v: var): string {
             if (field === "access")
-                return v === "127.0.0.1" ? v : "0.0.0.0 · LAN";
+                return v === "127.0.0.1" ? v : "0.0.0.0 · " + (v === "0.0.0.0/0" ? qsTr("Anyone") : "LAN");
             if (field === "idle-unload")
                 return v === 0 ? qsTr("Never") : qsTr("%1 min").arg(v / 60);
             if (field === "max-context")
                 return win.format(v, 0);
-            if (field === "open-chat")
+            if (toggle)
                 return v ? qsTr("On") : qsTr("Off");
             const words = {
                 "off": qsTr("Off"),
@@ -1418,6 +1466,7 @@ ApplicationWindow {
                 }
             }
             Switch {
+                objectName: setting.field + "-switch"
                 visible: setting.toggle
                 checked: !!setting.value
                 onClicked: backend.change(setting.field, checked)
@@ -1425,7 +1474,7 @@ ApplicationWindow {
             ComboBox {
                 id: box
                 visible: setting.choice && !setting.toggle
-                Layout.preferredWidth: 180
+                Layout.preferredWidth: win.fieldWidth
                 Layout.preferredHeight: 38
                 objectName: setting.field + "-choice"
                 model: setting.choice ? setting.rule[1].map(v => setting.display(v)) : []
@@ -1444,21 +1493,26 @@ ApplicationWindow {
                     text: box.displayText
                 }
             }
+            Loader {
+                active: setting.field === "api-key"
+                visible: active
+                sourceComponent: KeyField {}
+            }
             Slider {
                 id: range
-                visible: !setting.choice && setting.field !== "port"
+                visible: setting.numeric && setting.field !== "port"
                 Layout.preferredWidth: win.width < 900 ? 140 : 210
-                from: setting.choice ? 0 : setting.rule[1]
-                to: setting.choice ? 1 : setting.rule[2]
-                stepSize: setting.choice ? 1 : setting.rule[3]
-                value: setting.choice ? 0 : Number(setting.value)
+                from: setting.numeric ? setting.rule[1] : 0
+                to: setting.numeric ? setting.rule[2] : 1
+                stepSize: setting.numeric ? setting.rule[3] : 1
+                value: setting.numeric ? Number(setting.value) : 0
                 onMoved: backend.change(setting.field, Math.round(value * 100) / 100)
             }
             TextField {
                 id: number
-                visible: !setting.choice
+                visible: setting.numeric
                 objectName: setting.field + "-input"
-                Layout.preferredWidth: setting.field === "port" ? 180 : 84
+                Layout.preferredWidth: setting.field === "port" ? win.fieldWidth : 84
                 Layout.preferredHeight: 38
                 font.family: "Adwaita Mono"
                 font.pixelSize: win.base + 1
@@ -1481,7 +1535,7 @@ ApplicationWindow {
                     notation: DoubleValidator.StandardNotation
                 }
                 function restoreText() {
-                    text = setting.choice ? "" : Number(setting.value).toLocaleString(Qt.locale(), "f", setting.integer ? 0 : 2).split(Qt.locale().groupSeparator).join("");
+                    text = !setting.numeric ? "" : Number(setting.value).toLocaleString(Qt.locale(), "f", setting.integer ? 0 : 2).split(Qt.locale().groupSeparator).join("");
                 }
                 Component.onCompleted: restoreText()
                 Connections {
@@ -1500,6 +1554,61 @@ ApplicationWindow {
                 }
                 onAccepted: win.contentItem.forceActiveFocus()
             }
+        }
+    }
+
+    component KeyField: RowLayout {
+        spacing: 6
+        Btn {
+            visible: !!keyText.text
+            glyph: keyText.shown ? "\uf070" : "\uf06e"
+            hint: keyText.shown ? qsTr("Hide key") : qsTr("Show key")
+            ghost: true
+            onClicked: keyText.shown = !keyText.shown
+        }
+        TextField {
+            id: keyText
+            property bool shown: false
+            readonly property bool fits: backend.valid("api-key", text.trim())
+            objectName: "apiKey"
+            Accessible.name: qsTr("API key")
+            Layout.preferredWidth: win.fieldWidth
+            Layout.preferredHeight: 38
+            echoMode: shown ? TextInput.Normal : TextInput.Password
+            placeholderText: text || activeFocus ? "" : qsTr("No key")
+            font.family: "Adwaita Mono"
+            font.pixelSize: win.base + 1
+            color: fits ? win.ink : win.bad
+            padding: 6
+            topPadding: 0
+            bottomPadding: 0
+            verticalAlignment: TextInput.AlignVCenter
+            horizontalAlignment: TextInput.AlignHCenter
+            selectByMouse: true
+            background: Rectangle {
+                color: win.shade
+                radius: Math.min(4, theme.radius)
+                border.color: keyText.activeFocus ? win.accent : win.edge
+            }
+            function restoreText() {
+                text = win.draft["api-key"];
+            }
+            Component.onCompleted: restoreText()
+            Connections {
+                target: win
+                function onDraftChanged() {
+                    if (!keyText.activeFocus)
+                        keyText.restoreText();
+                }
+            }
+            onTextEdited: if (fits)
+                backend.change("api-key", text.trim())
+            onActiveFocusChanged: if (!activeFocus) {
+                if (!fits)
+                    win.toast(qsTr("A key can't contain spaces or accents. Kept the last valid one."));
+                restoreText();
+            }
+            onAccepted: win.contentItem.forceActiveFocus()
         }
     }
 
@@ -1610,6 +1719,215 @@ ApplicationWindow {
         }
     }
     Sheet {
+        id: vramBox
+        objectName: "vramBox"
+        width: Math.min(800, win.width - 48)
+        height: Math.min(560, win.height - 48)
+        property string message
+        property bool failed: false
+        property var target: ({})
+        readonly property var card: backend.vram
+        readonly property var reasons: ({
+            server: qsTr("The running server. Stop it in the main window."),
+            app: qsTr("This window"),
+            desktop: qsTr("Part of the desktop"),
+            foreign: qsTr("Runs as another user"),
+            superwhisper: qsTr("Unloads its models but keeps running.")
+        })
+        function end(program: var) {
+            message = "";
+            target = program;
+            backend.endProgram(program.key);
+        }
+        onAboutToShow: {
+            message = "";
+            backend.watchVram(true);
+        }
+        onClosed: backend.watchVram(false)
+        ListModel {
+            id: programs
+        }
+        Connections {
+            target: backend
+            function onVramChanged() {
+                // Update the rows in place, so the list keeps its scroll position.
+                const rows = backend.vram.programs || [];
+                if (programs.count > rows.length)
+                    programs.remove(rows.length, programs.count - rows.length);
+                rows.forEach((row, i) => i < programs.count ? programs.set(i, row) : programs.append(row));
+            }
+            function onProgramEnded(key: string, ok: bool, message: string) {
+                vramBox.failed = !ok;
+                vramBox.message = !ok ? message : vramBox.target.kind === "superwhisper" ? qsTr("Superwhisper unloaded its models.") : qsTr("%1 closed.").arg(vramBox.target.name);
+            }
+        }
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 12
+            LayoutMirroring.enabled: win.rtl
+            LayoutMirroring.childrenInherit: true
+            RowLayout {
+                Txt {
+                    Layout.fillWidth: true
+                    text: qsTr("What uses GPU memory")
+                    font.pixelSize: win.base + 8
+                    font.bold: true
+                }
+                Mono {
+                    objectName: "vramFree"
+                    visible: !!vramBox.card.total
+                    text: qsTr("%1 of %2 GiB free").arg(win.format((vramBox.card.free || 0) / 1024, 1)).arg(win.format((vramBox.card.total || 0) / 1024, 1))
+                    color: win.accent
+                }
+                Btn {
+                    glyph: "\uf00d"
+                    ghost: true
+                    hint: qsTr("Dismiss")
+                    onClicked: vramBox.close()
+                }
+            }
+            Small {
+                objectName: "vramMessage"
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: vramBox.card.error || vramBox.message || (win.live ? qsTr("The running server keeps the size it started with. Restart it to use memory you free now.") : qsTr("The server takes what is free when it starts, so free memory first."))
+                color: vramBox.card.error || vramBox.message && vramBox.failed ? win.bad : vramBox.message ? win.good : win.subtle
+            }
+            Rule {}
+            ListView {
+                id: programList
+                objectName: "programList"
+                clip: true
+                Layout.fillHeight: true
+                Layout.fillWidth: true
+                model: programs
+                ScrollBar.vertical: ScrollBar {
+                    policy: programList.contentHeight > programList.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded
+                }
+                delegate: RowLayout {
+                    id: line
+                    required property string key
+                    required property string name
+                    required property string detail
+                    required property string kind
+                    required property real memory
+                    width: programList.width - 20
+                    height: 54
+                    spacing: 14
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 1
+                        Txt {
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignLeft
+                            text: line.name
+                            font.weight: Font.DemiBold
+                        }
+                        Small {
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignLeft
+                            text: vramBox.reasons[line.kind] || line.detail
+                        }
+                    }
+                    Rectangle {
+                        Layout.preferredWidth: vramBox.width > 720 ? 120 : 70
+                        implicitHeight: 5
+                        radius: Math.min(2, theme.radius)
+                        color: win.edge
+                        Rectangle {
+                            anchors.left: parent.left
+                            height: parent.height
+                            width: parent.width * Math.min(1, line.memory / (vramBox.card.total || line.memory || 1))
+                            radius: parent.radius
+                            color: win.accent
+                        }
+                    }
+                    Mono {
+                        Layout.preferredWidth: 76
+                        horizontalAlignment: Text.AlignRight
+                        color: win.ink
+                        text: line.memory ? win.memory(line.memory) : "—"
+                    }
+                    Btn {
+                        objectName: "end-" + line.name
+                        Layout.preferredWidth: 88
+                        h: 32
+                        text: backend.ending === line.key ? qsTr("Closing") : line.kind === "superwhisper" ? qsTr("Unload") : qsTr("Kill")
+                        enabled: !backend.ending && (line.kind === "program" || line.kind === "superwhisper")
+                        onClicked: {
+                            const program = {key: line.key, name: line.name, detail: line.detail, memory: line.memory, kind: line.kind};
+                            if (line.kind === "superwhisper")
+                                vramBox.end(program);
+                            else
+                                killBox.ask(program);
+                        }
+                    }
+                }
+                Small {
+                    anchors.centerIn: parent
+                    visible: programList.count === 0 && !vramBox.card.error
+                    text: vramBox.card.programs ? qsTr("No program uses GPU memory.") : qsTr("Checking")
+                }
+            }
+        }
+    }
+    Sheet {
+        id: killBox
+        objectName: "killBox"
+        property var program: ({})
+        // Without this the main window gets the keyboard, and Escape no longer closes the list.
+        onClosed: vramBox.forceActiveFocus()
+        function ask(choice: var) {
+            program = choice;
+            open();
+        }
+        ColumnLayout {
+            spacing: 18
+            LayoutMirroring.enabled: win.rtl
+            LayoutMirroring.childrenInherit: true
+            Txt {
+                Layout.fillWidth: true
+                Layout.maximumWidth: 450
+                text: qsTr("Kill %1?").arg(killBox.program.name || "")
+                font.pixelSize: win.base + 6
+                font.bold: true
+            }
+            Small {
+                Layout.fillWidth: true
+                Layout.maximumWidth: 450
+                visible: !!killBox.program.detail
+                color: win.ink
+                horizontalAlignment: Text.AlignLeft
+                text: killBox.program.detail || ""
+            }
+            Small {
+                Layout.fillWidth: true
+                Layout.preferredWidth: 450
+                wrapMode: Text.Wrap
+                text: qsTr("It closes along with everything running in it. Unsaved work is lost. This frees about %1.").arg(win.memory(killBox.program.memory || 0))
+            }
+            RowLayout {
+                Btn {
+                    text: qsTr("Cancel")
+                    onClicked: killBox.close()
+                }
+                Item {
+                    Layout.fillWidth: true
+                }
+                Btn {
+                    objectName: "confirmKill"
+                    text: qsTr("Kill")
+                    solid: true
+                    tone: win.bad
+                    onClicked: {
+                        killBox.close();
+                        vramBox.end(killBox.program);
+                    }
+                }
+            }
+        }
+    }
+    Sheet {
         id: help
         objectName: "help"
         ColumnLayout {
@@ -1631,7 +1949,7 @@ ApplicationWindow {
                 }
             }
             Repeater {
-                model: [["Ctrl + Enter", qsTr("Start or stop")], ["Ctrl + R", qsTr("Restart")], ["Ctrl + O", qsTr("Open chat")], ["Ctrl + 1 / 2 / 3 / 4", qsTr("Engine, sampling, service, runtime")], ["Ctrl + ,", qsTr("Toggle settings")], ["Ctrl + S", qsTr("Save")], ["Ctrl + Z / Ctrl + Shift + Z", qsTr("Undo or redo")], ["Ctrl + F", qsTr("Filter log")], ["Ctrl + L", qsTr("Toggle full log")], ["Ctrl + M", qsTr("Request history")], ["F1", qsTr("Keyboard shortcuts")], ["Ctrl + Q", qsTr("Quit")]]
+                model: [["Ctrl + Enter", qsTr("Start or stop")], ["Ctrl + R", qsTr("Restart")], ["Ctrl + O", qsTr("Open chat")], ["Ctrl + 1 / 2 / 3 / 4", qsTr("Engine, sampling, service, runtime")], ["Ctrl + ,", qsTr("Toggle settings")], ["Ctrl + S", qsTr("Save")], ["Ctrl + Z / Ctrl + Shift + Z", qsTr("Undo or redo")], ["Ctrl + F", qsTr("Filter log")], ["Ctrl + L", qsTr("Toggle full log")], ["Ctrl + M", qsTr("Request history")], ["Ctrl + G", qsTr("What uses GPU memory")], ["F1", qsTr("Keyboard shortcuts")], ["Ctrl + Q", qsTr("Quit")]]
                 delegate: RowLayout {
                     required property var modelData
                     spacing: 18
@@ -1676,6 +1994,46 @@ ApplicationWindow {
         }
     }
     Sheet {
+        id: cleanBox
+        objectName: "cleanBox"
+        ColumnLayout {
+            spacing: 18
+            LayoutMirroring.enabled: win.rtl
+            LayoutMirroring.childrenInherit: true
+            Txt {
+                text: qsTr("Delete unused Basalt versions?")
+                font.pixelSize: win.base + 6
+                font.bold: true
+            }
+            Small {
+                Layout.fillWidth: true
+                Layout.preferredWidth: 450
+                wrapMode: Text.Wrap
+                text: qsTr("This deletes %1 and keeps %2. To go back to a deleted version, you have to download it again.")
+                      .arg(win.unusedVersions.join(", ")).arg(win.info.runtime || "")
+            }
+            RowLayout {
+                Btn {
+                    text: qsTr("Cancel")
+                    onClicked: cleanBox.close()
+                }
+                Item {
+                    Layout.fillWidth: true
+                }
+                Btn {
+                    objectName: "confirmClean"
+                    text: qsTr("Delete")
+                    solid: true
+                    tone: win.bad
+                    onClicked: {
+                        cleanBox.close();
+                        backend.run("runtime-clean");
+                    }
+                }
+            }
+        }
+    }
+    Sheet {
         id: exitBox
         objectName: "exitBox"
         ColumnLayout {
@@ -1692,7 +2050,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 Layout.preferredWidth: 450
-                text: qsTr("Keeping OmaBasalt running also keeps Superwhisper in Cloud mode. Reopen OmaBasalt to manage it.")
+                text: win.offload ? qsTr("Keeping OmaBasalt running also keeps Superwhisper in Cloud mode. Reopen OmaBasalt to manage it.") : qsTr("The server keeps running without this window. Reopen OmaBasalt to manage it.")
             }
             Small {
                 visible: win.live && backend.dirty

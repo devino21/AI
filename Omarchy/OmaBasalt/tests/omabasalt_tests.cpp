@@ -10,6 +10,8 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QRegularExpression>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -22,6 +24,11 @@ namespace {
 bool write(const QString &path, const QByteArray &contents) {
     QFile file(path);
     return file.open(QIODevice::WriteOnly) && file.write(contents) == contents.size();
+}
+
+QString readText(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
 }
 
 int lines(const QString &path) {
@@ -174,6 +181,7 @@ private slots:
         Backend b(dir.path());
         QVERIFY(!b.dirty());
         QCOMPARE(b.options["port"].toInt(),8080);
+        QCOMPARE(b.options["superwhisper-offload"],QVariant(true));
         b.change("port",8181);
         QVERIFY(b.dirty());
         b.undo();
@@ -182,7 +190,7 @@ private slots:
         b.change("top-p",0.9);
         b.change("max-context",16384);
         b.change("open-chat",true);
-        QCOMPARE(b.options["access"].toString(),QString("127.0.0.1"));
+        QCOMPARE(b.options["access"].toString(),QString("0.0.0.0/0"));
         b.change("access","192.168.68.0/22");
         QCOMPARE(b.options["access"].toString(),QString("192.168.68.0/22"));
         QVERIFY(b.save());
@@ -201,6 +209,111 @@ private slots:
         restored.change("kv","fp16");
         QVERIFY(restored.save());
         QVERIFY(restored.pending());
+    }
+
+    void apiKeyIsOptionalAndStaysPrivate() {
+        QTemporaryDir dir;
+        const auto command = dir.filePath("missing"), key = dir.filePath("api-key"), desk = dir.filePath("desk.json");
+        {
+            Backend b(dir.path(), command);
+            QCOMPARE(b.options["access"].toString(), QString("0.0.0.0/0"));
+            QCOMPARE(b.clientKey(), QString());
+            for (const QString bad : {"two words", "n\u00f8gle", "line\nbreak"}) {
+                b.change("api-key", bad);
+                QCOMPARE(b.options["api-key"].toString(), QString());
+            }
+            QVERIFY(b.save());
+            QVERIFY(!QFile::exists(key));
+            b.change("api-key", "sesame-1");
+            QVERIFY(b.dirty());
+            QVERIFY(!QFile::exists(key));
+            QVERIFY(b.save());
+            QCOMPARE(b.clientKey(), QString("sesame-1"));
+        }
+        // Only its owner can read the file, and the settings never hold the key.
+        QCOMPARE(readText(key), QString("sesame-1\n"));
+        QCOMPARE(QFileInfo(key).permissions() & (QFile::ReadGroup | QFile::ReadOther), QFile::Permissions());
+        QVERIFY(!readText(desk).contains("sesame"));
+        QVERIFY(!readCatalog(desk).contains("api-key"));
+
+        Backend b(dir.path(), command);
+        QCOMPARE(b.options["api-key"].toString(), QString("sesame-1"));
+        // The defaults let anyone in, so they leave the key where it is.
+        b.change("port", 8132);
+        b.reset(true);
+        QCOMPARE(b.options["port"].toInt(), 8080);
+        QCOMPARE(b.options["api-key"].toString(), QString("sesame-1"));
+        b.change("api-key", "");
+        QVERIFY(QFile::exists(key));
+        QVERIFY(b.save());
+        QVERIFY(!QFile::exists(key));
+        QCOMPARE(b.clientKey(), QString());
+    }
+
+    void brokenApiKeyIsReportedAndKept() {
+        // The server refuses to start with one of these, and saving another
+        // setting must not turn it into a server without a key.
+        for (const QByteArray broken : {"", "\n", "two words\n", "\xff\xfe"}) {
+            QTemporaryDir dir;
+            const auto key = dir.filePath("api-key");
+            QVERIFY(write(key, broken));
+            Backend b(dir.path(), dir.filePath("missing"));
+            QVERIFY(b.error.contains(key));
+            b.change("port", 8132);
+            QVERIFY(b.save());
+            QFile file(key);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            QCOMPARE(file.readAll(), broken);
+            b.change("api-key", "sesame-2");
+            QVERIFY(b.save());
+            QCOMPARE(readText(key), QString("sesame-2\n"));
+        }
+        // In desk.json the server would never see it.
+        QTemporaryDir dir;
+        QVERIFY(write(dir.filePath("desk.json"), "{\"api-key\":\"sesame\"}"));
+        Backend b(dir.path(), dir.filePath("missing"));
+        QVERIFY(b.error.contains("api-key"));
+        QCOMPARE(b.clientKey(), QString());
+    }
+
+    void runningServerKeepsItsKeyUntilRestart() {
+        QTemporaryDir dir;
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QByteArray request;
+        connect(&server, &QTcpServer::newConnection, this, [&] {
+            auto *client = server.nextPendingConnection();
+            connect(client, &QTcpSocket::readyRead, client, [&request, client] {
+                request += client->readAll();
+                if (!request.contains("\r\n\r\n"))
+                    return;
+                client->write("HTTP/1.1 200 OK\r\nContent-Length: 12\r\nConnection: close\r\n\r\n{\"rate\":1.5}");
+                client->disconnectFromHost();
+            });
+        });
+        const auto live = dir.filePath("live.key"), command = dir.filePath("helper");
+        QVERIFY(write(live, "first\n"));
+        QVERIFY(write(dir.filePath("api-key"), "first\n"));
+        // The helper answers inspect the way omabasalt-server does.
+        QVERIFY(write(command, "#!/bin/sh\ncat '" + dir.filePath("inspect.json").toUtf8() + "'\n"));
+        QVERIFY(QFile::setPermissions(command, QFile::ReadOwner | QFile::ExeOwner));
+        Backend b(dir.path(), command);
+        auto config = b.options;
+        config.remove("api-key");
+        QVERIFY(write(dir.filePath("inspect.json"), QJsonDocument(QJsonObject::fromVariantMap(
+            {{"state", "active"}, {"ready", true}, {"since", 5}, {"port", server.serverPort()},
+             {"config", config}, {"keyFile", live}})).toJson()));
+        b.refresh();
+        QTRY_COMPARE(b.activity.value("rate").toDouble(), 1.5);
+        QVERIFY(request.toLower().contains("authorization: bearer first\r\n"));
+        QVERIFY(!b.pending());
+
+        b.change("api-key", "second");
+        QVERIFY(b.save());
+        QVERIFY(b.pending());
+        QCOMPARE(b.clientKey(), QString("first"));
+        b.stats["state"] = "inactive";
+        QCOMPARE(b.clientKey(), QString("second"));
     }
 
     void controlFailureIsVisible() {
@@ -416,6 +529,131 @@ private slots:
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
     }
 
+    void gpuMemoryViewEndsPrograms() {
+        QTemporaryDir dir;
+        const auto here = dir.path().toUtf8();
+        // The helper lists vram.json, notes every call and answers a kill with the reply script.
+        const auto script = [&](const QString &name, const QByteArray &body) {
+            return write(dir.filePath(name), "#!/bin/sh\ncd '" + here + "' || exit 1\n" + body)
+                && QFile::setPermissions(dir.filePath(name), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        };
+        QVERIFY(script("helper", "echo \"$*\" >> calls\ncase \"$1\" in\nvram) cat vram.json ;;\nvram-kill) . ./reply ;;\n"
+                                 "*) echo '{\"state\":\"inactive\",\"installed\":true,\"vram\":12,\"vramTotal\":16}' ;;\nesac\n"));
+        QVERIFY(script("journalctl", "exec sleep 60\n"));
+        const auto path = qgetenv("PATH");
+        qputenv("PATH", here + ":" + path);
+        const auto restore = qScopeGuard([&] { qputenv("PATH", path); });
+        const auto calls = [&] { return readText(dir.filePath("calls")); };
+        const auto list = [&](const QString &file, const QVariantList &rows) {
+            return write(dir.filePath(file), QJsonDocument(QJsonObject::fromVariantMap(
+                {{"used", 12288}, {"free", 4096}, {"total", 16384}, {"programs", rows}})).toJson());
+        };
+        const auto row = [](int pid, const QString &name, int memory, const QString &kind) {
+            return QVariantMap{{"key", QString("%1:7").arg(pid)}, {"pid", pid}, {"name", name},
+                               {"detail", "Window of " + name}, {"memory", memory}, {"kind", kind}};
+        };
+        const auto whisper = row(300, "superwhisper", 3000, "superwhisper"), desktop = row(600, "Hyprland", 300, "desktop");
+        QVERIFY(list("vram.json", {row(4242, "game.exe", 6000, "program"), whisper, desktop}));
+        QVERIFY(list("after.json", {whisper, desktop}));
+
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.path(), dir.filePath("helper"));
+        for (const auto *key : {"", "4242", "4242:", "4242:7;x", "4242:7\n", "-1:7", "--help"}) {
+            backend.endProgram(key);
+            QVERIFY2(backend.ending.isEmpty(), key);
+        }
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window && QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        const auto find = [&](const QString &name) { return item(window->contentItem(), name); };
+        const auto click = [&](const QString &name) {
+            auto *button = find(name);
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                              button->mapToScene(button->boundingRect().center()).toPoint());
+        };
+        const auto message = [&] { return find("vramMessage")->property("text").toString(); };
+        auto *box = window->findChild<QObject *>("vramBox"), *question = window->findChild<QObject *>("killBox");
+        QVERIFY(box && question);
+
+        // Nothing reads the list before its view opens.
+        QTRY_VERIFY(calls().contains("inspect"));
+        QVERIFY(!calls().contains("vram"));
+        click("more");
+        QTRY_VERIFY(box->property("opened").toBool());
+        QTRY_VERIFY(find("end-game.exe") && find("end-superwhisper") && find("end-Hyprland"));
+        QVERIFY(find("end-game.exe")->isEnabled() && find("end-superwhisper")->isEnabled());
+        QVERIFY(!find("end-Hyprland")->isEnabled());
+        QCOMPARE(find("vramFree")->property("text").toString(),
+                 QString("%1 of %2 GiB free").arg(QLocale().toString(4.0, 'f', 1), QLocale().toString(16.0, 'f', 1)));
+
+        // Killing asks first, and Escape only takes the question back.
+        QSignalSpy ended(&backend, &Backend::programEnded);
+        click("end-game.exe");
+        QTRY_VERIFY(question->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!question->property("visible").toBool());
+        QVERIFY(box->property("opened").toBool() && !calls().contains("vram-kill"));
+        QVERIFY(write(dir.filePath("reply"), "sleep 0.3\ncp after.json vram.json\necho 'game.exe closed.'\n"));
+        click("end-game.exe");
+        QTRY_VERIFY(question->property("opened").toBool());
+        click("confirmKill");
+        QTRY_COMPARE(backend.ending, QString("4242:7"));
+        // One at a time, and the server's own buttons don't notice.
+        QTRY_VERIFY(!find("end-superwhisper")->isEnabled());
+        QVERIFY(backend.action.isEmpty() && !window->property("busy").toBool());
+        QTRY_COMPARE(ended.size(), 1);
+        QCOMPARE(ended.first().mid(0, 2), (QVariantList{"4242:7", true}));
+        QVERIFY(calls().contains("\nvram-kill 4242:7\n"));
+        QTRY_VERIFY(!find("end-game.exe"));
+        QCOMPARE(message(), QString("game.exe closed."));
+        // The keyboard is back in the view, and Escape leaves the settings behind it open.
+        QTRY_VERIFY(!question->property("visible").toBool());
+        window->setProperty("configuring", true);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!box->property("visible").toBool());
+        QVERIFY(window->property("configuring").toBool());
+
+        // Superwhisper only unloads, so nothing is lost and nothing is asked. A problem shows in the view.
+        QVERIFY(write(dir.filePath("reply"), "echo 'Error: busy'\nexit 1\n"));
+        QTest::keyClick(window, Qt::Key_G, Qt::ControlModifier);
+        QTRY_VERIFY(box->property("opened").toBool() && find("end-superwhisper")->isEnabled());
+        QVERIFY(message().startsWith("The server takes"));
+        click("end-superwhisper");
+        QTRY_COMPARE(ended.size(), 2);
+        QCOMPARE(ended.last(), (QVariantList{"300:7", false, "Error: busy"}));
+        QVERIFY(!question->property("visible").toBool() && box->property("failed").toBool());
+        QCOMPARE(message(), QString("Error: busy"));
+
+        // A closed view reads nothing more, and an unreadable list says so.
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!box->property("visible").toBool());
+        QTest::qWait(150);
+        const auto reads = calls().count("vram --json");
+        backend.refresh();
+        QTest::qWait(150);
+        QCOMPARE(calls().count("vram --json"), reads);
+        QVERIFY(QFile::remove(dir.filePath("vram.json")));
+        QTest::keyClick(window, Qt::Key_G, Qt::ControlModifier);
+        QTRY_VERIFY(message().contains("vram.json"));
+        QVERIFY(!find("end-superwhisper"));
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
     void windowLoadsAndAnswersTheKeyboard() {
         // A temp language and theme, so the test never depends on the desktop's.
         QTemporaryDir dir;
@@ -457,6 +695,8 @@ private slots:
         QVERIFY(upgrade && rollback && other);
         QTRY_VERIFY(upgrade->isVisible() && upgrade->isEnabled() && other->isEnabled());
         QVERIFY(!rollback->isVisible());
+        auto *clean = item(window->contentItem(),"cleanRuntimes");
+        QVERIFY(clean && clean->isVisible() && !clean->isEnabled());
         auto *versions = item(window->contentItem(),"runtimeVersion");
         QVERIFY(versions && item(window->contentItem(),"releaseNotes"));
         QTRY_COMPARE(versions->property("currentText").toString(),QString("0.8.0"));
@@ -470,6 +710,30 @@ private slots:
         backend.stats["state"]="active";
         emit backend.updated();
         QTRY_VERIFY(rollback->isVisible() && !rollback->isEnabled() && !other->isEnabled());
+        // Cleaning up works while the server runs, and asks first.
+        backend.stats["unused"]=QStringList{"0.10.0","0.7.3"};
+        emit backend.updated();
+        QTRY_VERIFY(clean->isEnabled());
+        const auto click = [&](QQuickItem *button) {
+            QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,
+                              button->mapToScene(button->boundingRect().center()).toPoint());
+        };
+        QSignalSpy finished(&backend,&Backend::completed);
+        auto *cleanBox = window->findChild<QObject *>("cleanBox");
+        click(clean);
+        QTRY_VERIFY(cleanBox && cleanBox->property("opened").toBool());
+        QTest::keyClick(window,Qt::Key_Escape);
+        QTRY_VERIFY(!cleanBox->property("visible").toBool());
+        QVERIFY(window->property("configuring").toBool() && finished.isEmpty());
+        click(clean);
+        QTRY_VERIFY(cleanBox->property("opened").toBool());
+        auto *confirm = item(window->contentItem(),"confirmClean");
+        QVERIFY(confirm);
+        click(confirm);
+        QTRY_COMPARE(finished.size(),1);
+        QCOMPARE(finished.first().first().toString(),QString("runtime-clean"));
+        QTRY_VERIFY(!cleanBox->property("visible").toBool());
+        backend.dismiss();
         QTest::keyClick(window,Qt::Key_Escape);
         QTRY_VERIFY(!window->property("configuring").toBool());
         backend.stats={{"state","active"},{"ready",true},{"now",100},{"since",80}};
@@ -508,9 +772,42 @@ private slots:
         QTest::keyClick(window,Qt::Key_A,Qt::ControlModifier);
         for (int k : {8,1,3,2}) QTest::keyClick(window,Qt::Key(Qt::Key_0+k));
         QTRY_COMPARE(backend.options["port"].toInt(),8132);
+        // Offload is on until someone turns it off, and the overview says what a start will do.
+        auto *offload=item(window->contentItem(),"superwhisper-offload-switch");
+        auto *dictation=item(window->contentItem(),"dictation");
+        QVERIFY(offload && dictation && offload->isVisible() && offload->property("checked").toBool());
+        QCOMPARE(dictation->property("note").toString(),QString("Uses Cloud while running"));
+        click(offload);
+        QTRY_COMPARE(backend.options["superwhisper-offload"],QVariant(false));
+        QCOMPARE(dictation->property("note").toString(),QString("Unchanged while running"));
+        backend.undo();
+        QTRY_VERIFY(offload->property("checked").toBool());
+        backend.redo();
+        QTRY_VERIFY(!offload->property("checked").toBool());
+        auto *access=item(window->contentItem(),"access-choice");
+        auto *key=item(window->contentItem(),"apiKey");
+        auto *copyKey=item(window->contentItem(),"copyKey");
+        QVERIFY(access && key && copyKey);
+        QCOMPARE(access->property("displayText").toString(),QString("0.0.0.0 · Anyone"));
+        QVERIFY(key->isVisible() && !copyKey->isVisible());
+        QCOMPARE(key->property("echoMode").toInt(),2);
+        key->forceActiveFocus();
+        for (const char c : QByteArray("open sesame")) QTest::keyClick(window,c);
+        QCOMPARE(key->property("fits").toBool(),false);
+        QCOMPARE(backend.options["api-key"].toString(),QString("open"));
+        QTest::keyClick(window,Qt::Key_A,Qt::ControlModifier);
+        for (const char c : QByteArray("sesame")) QTest::keyClick(window,c);
+        QTRY_COMPARE(backend.options["api-key"].toString(),QString("sesame"));
         QTest::keyClick(window,Qt::Key_S,Qt::ControlModifier);
         QTRY_VERIFY(!window->property("configuring").toBool());
         QCOMPARE(readCatalog(dir.filePath("desk.json")).value("port").toInt(),8132);
+        QCOMPARE(readCatalog(dir.filePath("desk.json")).value("superwhisper-offload"),QJsonValue(false));
+        // A running session keeps the choice it started with.
+        backend.stats["offload"]=true;
+        emit backend.updated();
+        QTRY_COMPARE(dictation->property("note").toString(),QString("Uses Cloud while running"));
+        QCOMPARE(readText(dir.filePath("api-key")),QString("sesame\n"));
+        QTRY_VERIFY(copyKey->isVisible());
         auto *log=item(window->contentItem(),"log");
         QVERIFY(log);
         auto before=log->property("count").toInt();

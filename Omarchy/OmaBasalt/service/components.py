@@ -1,4 +1,6 @@
 """Discover stable Basalt releases and switch validated local runtimes and models."""
+import base64
+import contextlib
 import fcntl
 import hashlib
 import json
@@ -10,6 +12,7 @@ import subprocess as sp
 import tarfile
 import tempfile
 import time
+from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
 BASE = Path.home() / ".local/share/omabasalt"
@@ -18,6 +21,11 @@ PREFS = BASE / "components.json"
 UPSTREAM = "jesdga95/basalt"
 VERSION = re.compile(r"(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}")
 MINIMUM = (0, 7, 3)
+# Basalt signs the manifest of every release since 0.8.0 with this minisign key.
+# See docs/release-manifest.md in the runtime.
+SIGNING_KEY = "RWRhA2IaIZdjqpYwsI09d0kn79OedZqql6BE0BIpxuM49IRvLdET+a65"
+# 0.7.3 predates the signatures, so the size and SHA-256 of its archive are pinned here.
+UNSIGNED = {"0.7.3": (84640150, "800395a6520157e02096d9397548e8da0f492077e13b4c8fbc409659132852a3")}
 MODELS = {
     "sc117": dict(
         name="SC117", alias="qwen4-35b-a3b-sc117", file="Qwen4-35B-A3B-abliterated-NVFP4.basalt",
@@ -62,10 +70,19 @@ def available(version):
     return all(os.access(path / item, os.X_OK) for item in ("bin/basalt", ".venv/bin/python"))
 
 
-def local_versions():
+def folders():
+    """Every version with a folder here, newest first, even one that no longer works."""
     versions = (p.name.removeprefix("basalt-v").removesuffix("-linux-x64")
                 for p in ENGINE.glob("basalt-v*-linux-x64"))
-    return sorted((v for v in versions if number(v) >= MINIMUM and available(v)), key=number, reverse=True)
+    return sorted((v for v in versions if number(v) >= MINIMUM), key=number, reverse=True)
+
+
+def local_versions():
+    return [v for v in folders() if available(v)]
+
+
+def unused(current):
+    return [v for v in folders() if v != current]
 
 
 def preferences():
@@ -112,7 +129,7 @@ def runtime_info(current):
         releases = {}
     return dict(runtimes=local, versions=sorted(set(local) | releases.keys(), key=number, reverse=True),
                 target=max(releases, key=number, default=""), blocked=[v for v in releases if not releases[v]],
-                previous=previous(current, local), runtimeReady=available(current))
+                previous=previous(current, local), unused=unused(current), runtimeReady=available(current))
 
 
 def github(suffix):
@@ -121,18 +138,18 @@ def github(suffix):
 
 
 def release_info(entry):
+    """The version of a stable release and whether it has everything install() checks."""
     if not isinstance(entry, dict) or entry.get("draft") is not False or entry.get("prerelease") is not False:
         return None
     tag = entry.get("tag_name")
     if not isinstance(tag, str) or not tag.startswith("v") or number(tag[1:]) < MINIMUM:
         return None
     version = tag[1:]
-    name = root(version).name + ".tar.gz"
-    assets = [a for a in (entry.get("assets") or []) if isinstance(a, dict) and a.get("name") == name]
-    digest = assets[0].get("digest") if len(assets) == 1 else None
-    if isinstance(digest, str) and re.fullmatch("sha256:[0-9a-fA-F]{64}", digest):
-        return version, digest[7:].lower()
-    return version, None
+    assets = [a.get("name") for a in (entry.get("assets") or []) if isinstance(a, dict)]
+    needed = [root(version).name + ".tar.gz"]
+    if version not in UNSIGNED:
+        needed += ["release.json", "release.json.minisig"]
+    return version, all(name in assets for name in needed)
 
 
 def check_latest():
@@ -151,11 +168,11 @@ def check_latest():
     if not releases:
         raise RuntimeError("No stable Basalt releases found on GitHub.")
     # The UI cache never supplies checksums or URLs to the installer.
-    write_json(BASE / "releases.json", {v: bool(sha) for v, sha in releases.items()})
+    write_json(BASE / "releases.json", releases)
     versions = sorted(releases, key=number, reverse=True)
     print("Stable releases: " + ", ".join(v if releases[v] else v + " (unavailable)" for v in versions))
     latest = versions[0]
-    status = "" if releases[latest] else " (missing Linux x64 archive or SHA-256)"
+    status = "" if releases[latest] else " (missing Linux x64 archive or signature)"
     print(f"Latest stable on GitHub: v{latest}{status}", flush=True)
     return latest, releases[latest]
 
@@ -170,14 +187,17 @@ def environment(path):
 
 
 def probe_server(path, env):
-    # Exercise our real router and activity hooks without loading weights or changing dictation.
+    # Exercise our real router, API key and activity hooks without loading weights or changing dictation.
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
+    key = tempfile.NamedTemporaryFile("w")
+    key.write("probe\n")
+    key.flush()
     cmd = [path / ".venv/bin/python", Path(__file__).with_name("desk_server.py"), "127.0.0.1",
-           "--mock-engine", "--host", "127.0.0.1", "--port", str(port)]
+           "--mock-engine", "--host", "127.0.0.1", "--port", str(port), "--api-key-file", key.name]
     http = build_opener(ProxyHandler({}))
-    with sp.Popen(cmd, cwd=path, env=env, stdout=sp.DEVNULL) as proc:
+    with key, sp.Popen(cmd, cwd=path, env=env, stdout=sp.DEVNULL) as proc:
         try:
             deadline = time.monotonic() + 15
             while proc.poll() is None and time.monotonic() < deadline:
@@ -193,6 +213,12 @@ def probe_server(path, env):
             request = Request(f"http://127.0.0.1:{port}/v1/completions",
                               data=b'{"model":"basalt","prompt":"OK","max_tokens":1}',
                               headers={"Content-Type": "application/json"})
+            try:
+                with http.open(request, timeout=5):
+                    raise RuntimeError("Basalt answered a request without the API key.")
+            except HTTPError as refused:
+                refused.close()
+            http.addheaders = [("Authorization", "Bearer probe")]
             with http.open(request, timeout=5) as response:
                 if not json.load(response).get("choices"):
                     raise RuntimeError("Basalt failed the mock completion check.")
@@ -238,28 +264,76 @@ def dependencies(path):
        "nvidia-cublas==13.11.0.59", "nvidia-cuda-nvrtc==13.5.79")
 
 
-def install(version, digest=None):
+def fetch(version, path, limit):
+    """Download a release's file under its own name, giving up on one larger than limit."""
+    url = f"https://github.com/{UPSTREAM}/releases/download/v{version}/{path.name}"
+    sp.run(["curl", "-fsSL", "--proto", "=https", "--retry", "3", "--max-time", "300",
+            "--max-filesize", str(limit), "-o", path, url], check=True)
+
+
+def verify(manifest, signature):
+    """Raise unless Basalt's key signed the manifest. openssl does the check, and curl already needs it."""
+    key = base64.b64decode(SIGNING_KEY)
+    try:
+        signed = base64.b64decode(signature.read_text().splitlines()[1], validate=True)
+    except (IndexError, ValueError):
+        signed = b""
+    # minisign's format: two bytes for the algorithm, eight for the key's number, then the
+    # Ed25519 signature or public key. ED signs the BLAKE2b hash of the file.
+    if len(signed) != 74 or signed[:2] != b"ED" or signed[2:10] != key[2:10]:
+        raise RuntimeError("Basalt's signature is missing or unreadable. Current installation kept.")
+    parts = {
+        "key": bytes.fromhex("302a300506032b6570032100") + key[10:],
+        "hash": hashlib.blake2b(manifest.read_bytes()).digest(),
+        "signature": signed[10:],
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, data in parts.items():
+            (Path(tmp) / name).write_bytes(data)
+        checked = sp.run(["openssl", "pkeyutl", "-verify", "-pubin", "-keyform", "DER", "-inkey", "key",
+                          "-rawin", "-in", "hash", "-sigfile", "signature"],
+                         cwd=tmp, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+    if checked.returncode != 0:
+        raise RuntimeError("Basalt did not sign this release. Current installation kept.")
+
+
+def expected(version, folder):
+    """The size and SHA-256 of a release's archive, as Basalt signed them."""
+    if version in UNSIGNED:
+        return UNSIGNED[version]
+    manifest, signature = folder / "release.json", folder / "release.json.minisig"
+    for path in (manifest, signature):
+        fetch(version, path, 2**20)
+    verify(manifest, signature)
+    data = json.loads(manifest.read_text())
+    if data.get("schema") != 1:
+        raise RuntimeError("This release has a newer manifest format. Update OmaBasalt first.")
+    # An older release's files carry a good signature too, so the version has to match.
+    archive = root(version).name + ".tar.gz"
+    assets = [a for a in data["assets"] if a["name"] == archive]
+    if (data["version"], data["tag"]) != (version, "v" + version) or len(assets) != 1:
+        raise RuntimeError(f"Basalt's signed manifest is not for {archive}. Current installation kept.")
+    return assets[0]["size"], assets[0]["sha256"]
+
+
+def install(version, listed=False):
     target = root(version)
     if target.exists():
         validate(target, version)
         return
-    if not digest:
-        info = release_info(github(f"/tags/v{version}"))
-        if not info or info[0] != version or not info[1]:
-            raise RuntimeError("No stable Linux x64 release with a SHA-256 checksum for this version.")
-        digest = info[1]
+    if not listed and release_info(github(f"/tags/v{version}")) != (version, True):
+        raise RuntimeError("No stable Linux x64 release with Basalt's signature for this version.")
     ENGINE.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ENGINE, prefix=".upgrade-") as tmp:
-        archive = Path(tmp) / "engine.tar.gz"
+        archive = Path(tmp) / f"{target.name}.tar.gz"
         path = Path(tmp) / target.name
-        url = f"https://github.com/{UPSTREAM}/releases/download/v{version}/{target.name}.tar.gz"
+        size, digest = expected(version, Path(tmp))
         print(f"Downloading Basalt {version}…", flush=True)
-        sp.run(["curl", "-fsSL", "--proto", "=https", "--retry", "3", "--max-time", "300",
-                "-o", archive, url], check=True)
+        fetch(version, archive, size)
         with archive.open("rb") as stream:
             if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
                 raise RuntimeError("Runtime checksum mismatch. Current installation kept.")
-        print("Verified SHA-256. Installing Python and CUDA dependencies…", flush=True)
+        print("Verified the release. Installing Python and CUDA dependencies…", flush=True)
         try:
             with tarfile.open(archive, "r:gz") as bundle:
                 bundle.extractall(tmp, filter="data")
@@ -282,10 +356,40 @@ def require_stopped():
         raise RuntimeError("Stop the server before changing the model or runtime.")
 
 
-def change(command, version=None):
+@contextlib.contextmanager
+def locked():
+    """One download, switch or clean-up at a time."""
     BASE.mkdir(parents=True, exist_ok=True)
     with (BASE / "components.lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
+def clean():
+    """Delete every version but the one in use, and what an interrupted download left behind.
+
+    A running server uses the selected version, so it can keep running."""
+    with locked():
+        current = selection()["runtime"]
+        if not available(current):
+            raise RuntimeError("Choose a working Basalt version first. Nothing was deleted.")
+        old = unused(current)
+        # Basalt's own guide puts models inside its folder. They are the user's, not ours.
+        for version in old:
+            for model in root(version).rglob("*.basalt"):
+                if not model.is_symlink():
+                    raise RuntimeError(f"Basalt {version} holds a model. Move {model} first. Nothing was deleted.")
+        # A download holds the same lock, so any folder of one is abandoned.
+        paths = [*ENGINE.glob(".upgrade-*"), *map(root, old)]
+        with tempfile.TemporaryDirectory(dir=ENGINE, prefix=".upgrade-") as tmp:
+            # Moved out first, so no version is ever left half deleted.
+            for path in paths:
+                path.rename(Path(tmp) / path.name)
+    print(f"Deleted Basalt {', '.join(old)}." if old else "No other Basalt versions to delete.", flush=True)
+
+
+def change(command, version=None):
+    with locked():
         require_stopped()
         selected = selection()
         current = selected["runtime"]
@@ -296,14 +400,14 @@ def change(command, version=None):
                 raise RuntimeError(f"Run omabasalt-server download {key} first.")
             selected["pack"] = key
         else:
-            digest = None
+            listed = False
             if command == "runtime-upgrade":
-                version, digest = check_latest()
+                version, listed = check_latest()
                 if available(current) and number(version) <= number(current):
                     print(f"Basalt {current} is already up to date.")
                     return
-                if not digest:
-                    raise RuntimeError("Latest release lacks a Linux x64 archive or SHA-256 checksum.")
+                if not listed:
+                    raise RuntimeError("Latest release lacks a Linux x64 archive or Basalt's signature.")
             elif command == "runtime-rollback":
                 if not prior:
                     raise RuntimeError("No previous runtime installed.")
@@ -313,7 +417,7 @@ def change(command, version=None):
             if command == "runtime-rollback":
                 validate(root(version), version)
             else:
-                install(version, digest)
+                install(version, listed)
             if current != version and available(current):
                 prior = current
             selected["runtime"] = version

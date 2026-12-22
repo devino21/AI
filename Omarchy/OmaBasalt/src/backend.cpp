@@ -15,6 +15,17 @@
 #include <QUrl>
 #include <cmath>
 
+namespace {
+// The API key is edited, undone and saved like the other settings, but lives in a
+// file of its own: desk.json ends up on a command line that other users can read.
+const QString apiKey = QStringLiteral("api-key");
+
+QString readKey(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.read(1024)).trimmed() : QString();
+}
+} // namespace
+
 Backend::Backend(QString path, QString command)
     : folder(path.isEmpty() ? QDir::homePath() + "/.local/share/omabasalt" : path),
       program(command.isEmpty() ? QDir::homePath() + "/.local/bin/omabasalt-server" : command) {
@@ -38,6 +49,7 @@ Backend::Backend(QString path, QString command)
     schema = QJsonDocument::fromJson(rules.readAll()).object().toVariantMap();
     for (auto it = schema.cbegin(); it != schema.cend(); ++it)
         defaults[it.key()] = it.value().toList().first();
+    defaults[apiKey] = QString();
     saved = defaults;
     QFile file(folder + "/desk.json");
     if (file.exists()) {
@@ -47,11 +59,19 @@ Backend::Backend(QString path, QString command)
             error = tr("Cannot read the saved settings.");
         const auto map = doc.object().toVariantMap();
         for (auto it = map.cbegin(); it != map.cend(); ++it) {
-            if (valid(it.key(), it.value()))
+            if (it.key() != apiKey && valid(it.key(), it.value()))
                 saved[it.key()] = it.value();
             else
                 error = tr("Invalid setting: %1").arg(it.key());
         }
+    }
+    if (const QFileInfo key(folder + "/api-key"); key.exists() || key.isSymLink()) {
+        const auto text = readKey(key.filePath());
+        if (!text.isEmpty() && valid(apiKey, text))
+            saved[apiKey] = text;
+        else
+            error = tr("No usable API key in %1. Enter one in Settings, or delete the file to run without a key.")
+                        .arg(key.filePath());
     }
     options = saved;
     network.setProxy(QNetworkProxy::NoProxy);
@@ -71,6 +91,8 @@ Backend::Backend(QString path, QString command)
             return;
         }
         stats = doc.object().toVariantMap();
+        const auto keyFile = stats.value("keyFile").toString();
+        serverKey = keyFile.isEmpty() ? QString() : readKey(keyFile);
         if (stats.value("ready").toBool() && stats.value("port").toInt() > 0) {
             if (!sample.isActive()) {
                 sample.start();
@@ -142,10 +164,33 @@ Backend::Backend(QString path, QString command)
     });
     connect(&journal, &QProcess::errorOccurred, this, [this] { fail(tr("Cannot open the service journal.")); });
     connect(&journal, &QProcess::finished, this, [this] { fail(tr("Service journal disconnected.")); });
+    connect(&meter, &QProcess::finished, this, [this](int code) {
+        const auto doc = QJsonDocument::fromJson(meter.readAllStandardOutput());
+        const auto detail = QString::fromUtf8(meter.readAllStandardError()).trimmed().section('\n', -1);
+        if (code || !doc.isObject())
+            vram = {{"error", detail.isEmpty() ? tr("Command failed. Check the log.") : detail}};
+        else
+            vram = doc.object().toVariantMap();
+        emit vramChanged();
+    });
+    connect(&meter, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
+        if (e != QProcess::FailedToStart)
+            return;
+        vram = {{"error", tr("Cannot start %1").arg(program)}};
+        emit vramChanged();
+    });
+    connect(&ender, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+        ended(code == 0 && status == QProcess::NormalExit,
+              QString::fromUtf8(ender.readAll()).trimmed().section('\n', -1));
+    });
+    connect(&ender, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
+        if (e == QProcess::FailedToStart)
+            ended(false, tr("Cannot start %1").arg(program));
+    });
 }
 
 Backend::~Backend() {
-    for (auto *p : {&probe, &control, &journal}) {
+    for (auto *p : {&probe, &control, &journal, &meter, &ender}) {
         p->disconnect();
         if (p->state() != QProcess::NotRunning) {
             p->kill();
@@ -155,9 +200,20 @@ Backend::~Backend() {
 }
 bool Backend::pending() const {
     auto live = stats.value("config").toMap();
-    return stats.value("state") == "active" && !live.isEmpty() && live != saved;
+    if (stats.value("state") != "active" || live.isEmpty())
+        return false;
+    live[apiKey] = serverKey;
+    return live != saved;
+}
+QString Backend::clientKey() const {
+    return stats.value("state") == "active" ? serverKey : saved.value(apiKey).toString();
 }
 bool Backend::valid(QString key, QVariant value) const {
+    if (key == apiKey) {
+        // What an HTTP header carries unchanged.
+        static const QRegularExpression printable(R"(\A[!-~]{0,256}\z)");
+        return printable.match(value.toString()).hasMatch();
+    }
     auto rule = schema.value(key).toList();
     if (rule.size() == 2)
         return rule[1].toList().contains(value);
@@ -201,15 +257,48 @@ void Backend::redo() {
         emit edited();
     }
 }
-void Backend::reset(bool factory) { replace(factory ? defaults : saved); }
+void Backend::reset(bool factory) {
+    auto values = factory ? defaults : saved;
+    // The defaults open the server to everyone, so clearing the key stays a separate choice.
+    if (factory)
+        values[apiKey] = options.value(apiKey);
+    replace(values);
+}
+bool Backend::storeKey(const QString &key) {
+    const QString path = folder + "/api-key";
+    if (key.isEmpty()) {
+        QFile file(path);
+        if (file.remove() || !file.exists())
+            return true;
+        fail(file.errorString());
+        return false;
+    }
+    QSaveFile file(path);
+    file.setDirectWriteFallback(false);
+    const auto bytes = key.toLatin1() + '\n';
+    if (!file.open(QIODevice::WriteOnly) || !file.setPermissions(QFile::ReadOwner | QFile::WriteOwner) ||
+        file.write(bytes) != bytes.size() || !file.commit()) {
+        fail(file.errorString());
+        return false;
+    }
+    return true;
+}
 bool Backend::save() {
+    auto values = options;
+    const auto key = values.take(apiKey).toString();
+    const bool keyChanged = key != saved.value(apiKey).toString();
+    // A new key is in place before the settings it protects. An old one goes after them.
+    if (keyChanged && !key.isEmpty() && !storeKey(key))
+        return false;
     QSaveFile file(folder + "/desk.json");
     file.setDirectWriteFallback(false);
-    auto bytes = QJsonDocument(QJsonObject::fromVariantMap(options)).toJson();
+    auto bytes = QJsonDocument(QJsonObject::fromVariantMap(values)).toJson();
     if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {
         fail(file.errorString());
         return false;
     }
+    if (keyChanged && key.isEmpty() && !storeKey({}))
+        return false;
     saved = options;
     error.clear();
     emit edited();
@@ -237,11 +326,43 @@ void Backend::monitor(bool active) {
 void Backend::refresh() {
     if (probe.state() == QProcess::NotRunning && action.isEmpty())
         probe.start(program, {"inspect"});
+    if (watching)
+        readVram();
+}
+void Backend::watchVram(bool on) {
+    watching = on;
+    if (on)
+        readVram();
+}
+void Backend::readVram() {
+    if (meter.state() == QProcess::NotRunning)
+        meter.start(program, {"vram", "--json"});
+}
+void Backend::endProgram(QString key) {
+    static const QRegularExpression listed(R"(\A[0-9]{1,10}:[0-9]{1,20}\z)");
+    if (!ending.isEmpty() || !listed.match(key).hasMatch())
+        return;
+    ending = key;
+    append("$ omabasalt-server vram-kill " + key);
+    emit vramChanged();
+    ender.setProcessChannelMode(QProcess::MergedChannels);
+    ender.start(program, {"vram-kill", key});
+}
+void Backend::ended(bool ok, QString message) {
+    const auto key = ending;
+    ending.clear();
+    if (message.isEmpty() && !ok)
+        message = tr("Command failed. Check the log.");
+    if (!message.isEmpty())
+        append(message);
+    emit vramChanged();
+    emit programEnded(key, ok, message);
+    refresh();
 }
 void Backend::run(QString cmd) {
     static const QRegularExpression install(R"(^runtime-install [0-9]{1,9}(?:\.[0-9]{1,9}){2}\z)");
     if (!action.isEmpty() || (!install.match(cmd).hasMatch() && !QStringList{"start", "stop", "restart", "restore",
-            "runtime-check", "runtime-upgrade", "runtime-rollback", "use-sc117", "use-obliteratus"}.contains(cmd)))
+            "runtime-check", "runtime-upgrade", "runtime-rollback", "runtime-clean", "use-sc117", "use-obliteratus"}.contains(cmd)))
         return;
     componentMessage.clear();
     action = cmd;
@@ -289,6 +410,8 @@ void Backend::readActivity() {
     QNetworkRequest get(QUrl(QString("http://127.0.0.1:%1/desk/activity").arg(port)));
     get.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     get.setTransferTimeout(1800);
+    if (!serverKey.isEmpty())
+        get.setRawHeader("Authorization", "Bearer " + serverKey.toLatin1());
     request = network.get(get);
     connect(request, &QNetworkReply::finished, this, [this, since, port] {
         auto *reply = request;

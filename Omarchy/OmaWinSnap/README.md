@@ -1,10 +1,16 @@
 # OmaWinSnap
 
-Snap a floating window with **Super + an arrow key**, and keep pressing to carry it across every screen. Or drag it with the mouse and hold **Super** (the Windows key) when you want it to snap. OmaWinSnap is a native Hyprland plugin with edge previews, a layout picker and drag-to-restore.
+## Now with keyboard snapping
 
-**New in 2.0:** the arrow keys.
+Hold **Super** (the Windows key), press an arrow, and the window snaps. Keep pressing and it jumps across every screen you have.
 
-![A title-bar drag reaches the left edge. The preview appears, disappears, and returns. The window snaps left, then restores when pulled away.](docs/snap-and-restore.gif)
+![Super and the arrow keys light up as they are pressed. A window snaps to the left half, the right half, then the next screen. It becomes a quarter, fills the screen, moves to the screen above, returns to its own size and travels back to where it started.](docs/keyboard-snapping.gif)
+
+*OmaWinSnap 2.0 on three screens. Twelve key presses, no mouse.*
+
+Prefer the mouse? Drag a window and hold **Super** when you want it to snap. OmaWinSnap is a native Hyprland plugin for Omarchy with arrow keys, edge previews, a layout picker and drag-to-restore.
+
+[Arrow keys](#arrow-keys) · [Mouse](#snap-with-the-mouse) · [Install](#install) · [Update from 1.0](#update)
 
 ## Arrow keys
 
@@ -36,6 +42,8 @@ omawinsnap_keys = "SUPER + CTRL + ALT"
 ```
 
 ## Snap with the mouse
+
+![A title-bar drag reaches the left edge. The preview appears, disappears, and returns. The window snaps left, then restores when pulled away.](docs/snap-and-restore.gif)
 
 1. Drag a floating window by its title bar. You can also hold **Super** from the start and left-drag anywhere inside the window.
 2. With **Super** held, move the pointer to an edge or corner. The blue outline shows where the window will land.

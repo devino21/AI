@@ -13,7 +13,8 @@ reload() {
     if [[ -n $errors ]]; then printf '%s\n' "$errors" >&2; return 1; fi
 }
 build_here() {
-    if ! ./build >build.log 2>&1 || [[ ! -f $binary ]]; then
+    # Through bash, as a copy from a network share isn't executable.
+    if ! bash ./build >build.log 2>&1 || [[ ! -f $binary ]]; then
         echo "Build failed or installed headers differ from your session. See $PWD/build.log" >&2
         return 1
     fi

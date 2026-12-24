@@ -8,9 +8,11 @@
 #include <hyprland/src/state/MonitorState.hpp>
 #include <hyprland/src/render/Renderer.hpp>
 #include <hyprland/src/config/ConfigValue.hpp>
+#include <hyprland/src/config/shared/actions/ConfigActions.hpp>
 #include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
 #include <linux/input-event-codes.h>
-#include "zones.hpp"
+#include <lua.hpp>
+#include "moves.hpp"
 #include <memory>
 #include <stdexcept>
 #include <vector>
@@ -38,12 +40,16 @@ struct Preview {
     }
 };
 
-bool eligible(const Target& t) {
+bool maximized(const PHLWINDOW& w) {
+    return Fullscreen::controller()->getFullscreenModes(w).internal == Fullscreen::FSMODE_MAXIMIZED;
+}
+
+bool eligible(const Target& t, bool allowMaximized = false) {
     if (!t || !t->space() || !t->workspace() || t->type() != Layout::TARGET_TYPE_WINDOW) return false;
     auto w = t->window();
     if (!Desktop::View::validMapped(w) || !t->floating() || w->isHidden() || w->onSpecialWorkspace() ||
         w->grouping().group() || (w->m_state & Desktop::View::WINDOW_STATE_PINNED) ||
-        Fullscreen::controller()->isFullscreen(w)) return false;
+        (Fullscreen::controller()->isFullscreen(w) && !(allowMaximized && maximized(w)))) return false;
     const auto traits = w->backend().traits();
     return !traits.modal && !traits.overrideRedirect && !w->m_ruleApplicator->keepAspectRatio().valueOrDefault();
 }
@@ -62,9 +68,21 @@ CBox clientBox(const PHLWINDOW& w, const CBox& frame) {
     return {frame.pos() + e.topLeft, frame.size() - e.topLeft - e.bottomRight};
 }
 
+// Everything a window can fill on a screen, in client coordinates.
+CBox room(const PHLWINDOW& w, const PHLMONITOR& m) {
+    return clientBox(w, m->logicalBoxMinusReserved().round());
+}
+
+bool near(const CBox& a, const CBox& b) {
+    return std::abs(a.x - b.x) <= 2 && std::abs(a.y - b.y) <= 2 && std::abs(a.w - b.w) <= 2 && std::abs(a.h - b.h) <= 2;
+}
+
+// A snapped window: where it was before, on a screen with that much room, and
+// the box it was given.
 struct Remembered {
     PHLWINDOWREF window;
-    Vector2D before, after;
+    CBox before, room, after;
+    Zone zone;
 };
 
 class OmaWinSnap {
@@ -91,23 +109,39 @@ class OmaWinSnap {
         }
     }
 
+    // Snapping a snapped window again keeps its original size and place.
+    void remember(const Target& t, Zone zone, CBox before, CBox space) {
+        const auto w = t->window();
+        std::erase_if(sizes, [&](const auto& item){ return !item.window || item.window == w; });
+        sizes.push_back({w, before, space, t->position(), zone});
+    }
+
+    // What the window looked like before it was snapped, unless it has been
+    // resized since.
+    std::optional<Remembered> snapped(const Target& t) const {
+        auto it = std::ranges::find_if(sizes, [&](const auto& item){ return item.window == t->window(); });
+        if (it == sizes.end() || it->after.size() != t->position().size()) return {};
+        return *it;
+    }
+
     void restore(const Target& t, Vector2D p) {
         auto it = std::ranges::find_if(sizes, [&](const auto& item){ return item.window == t->window(); });
         if (it == sizes.end()) return;
         const auto saved = *it;
         sizes.erase(it);
         const auto current = t->position();
+        const auto before = saved.before.size();
         // If the user resized the window after snapping, keep that new size.
-        if (current.size() != saved.after || !fits(t, saved.before) || current.empty()) return;
+        if (current.size() != saved.after.size() || !fits(t, before) || current.empty()) return;
         if (Fullscreen::controller()->hasFullscreen(t->workspace()) && !t->window()->isAllowedOverFullscreen()) return;
 
         auto grab = p - current.pos();
-        grab.x = std::clamp(grab.x / current.w, 0., 1.) * saved.before.x;
+        grab.x = std::clamp(grab.x / current.w, 0., 1.) * before.x;
         // Keep the title bar under the pointer. A Super-drag from inside the
         // client instead keeps the same relative grab point on both axes.
-        if (grab.y > 48) grab.y = std::clamp(grab.y / current.h, 0., 1.) * saved.before.y;
+        if (grab.y > 48) grab.y = std::clamp(grab.y / current.h, 0., 1.) * before.y;
         t->damageEntire();
-        t->setPositionGlobal(CBox{p - grab, saved.before});
+        t->setPositionGlobal(CBox{p - grab, before});
         t->warpPositionSize();
         t->damageEntire();
         // Rebase the compositor's own drag hotspot for all subsequent motion.
@@ -249,8 +283,32 @@ class OmaWinSnap {
             });
         } else {
             g_layoutManager->setTargetGeom(box, t);
-            sizes.push_back({w, original.size(), t->position().size()});
+            remember(t, *drop.zone, original, room(w, m));
         }
+    }
+
+    // Recognize a snapped window by where it is, so a mouse snap, a snap from
+    // before a reload and an app that opened in one half all count.
+    std::optional<Zone> zoneOf(const Target& t, const PHLMONITOR& m) const {
+        const auto box = t->position();
+        if (const auto saved = snapped(t); saved && near(saved->after, box)) return saved->zone;
+        const auto work = m->logicalBoxMinusReserved().round();
+        for (const Zone zone : {left, right, tl, tr, bl, br, full})
+            if (near(clientBox(t->window(), zone.in(work)), box)) return zone;
+        return {};
+    }
+
+    // A screen showing a fullscreen app or a scratchpad is passed over.
+    PHLMONITOR beside(const PHLMONITOR& from, Direction dir, Vector2D center) const {
+        std::vector<PHLMONITOR> monitors{from};
+        std::vector<CBox> boxes{from->logicalBox()};
+        for (const auto& m : State::monitorState()->monitors()) {
+            if (!m || m == from || !m->m_activeWorkspace || m->m_activeSpecialWorkspace ||
+                Fullscreen::controller()->hasFullscreen(m)) continue;
+            monitors.push_back(m);
+            boxes.push_back(m->logicalBox());
+        }
+        return monitors[nextScreen(boxes, 0, dir, center)];
     }
 
     void draw(const Event::SRenderStageEvent& event) {
@@ -304,17 +362,92 @@ class OmaWinSnap {
         render = bus.render.stage.listen([this](const Event::SRenderStageEvent& event){ draw(event); });
     }
     void clear() { show({}); }
+
+    // An arrow key. Returns false for a window this plugin leaves alone, such
+    // as a tiled one, so the key can do something else there.
+    bool press(Direction dir) {
+        const auto w = Desktop::focusState()->window();
+        if (!Desktop::View::validMapped(w)) return false;
+        const Target t = w->layoutTarget();
+        const auto from = w->m_monitor.lock();
+        if (!from || !eligible(t, true)) return false;
+        if (g_layoutManager->dragController()->target()) return true;
+
+        const bool wasMaximized = maximized(w);
+        const auto place = wasMaximized ? std::nullopt : zoneOf(t, from);
+        const bool big = wasMaximized || place == full;
+        const Placement was{big, big ? std::nullopt : place};
+        auto next = step(was, dir);
+        // A window too limited in size to maximize skips that step.
+        if (next.to.maximized && !big && !fits(t, room(w, from).size())) next = {was, true};
+        const auto to = next.cross ? beside(from, dir, t->position().middle()) : from;
+        if (to == from && next.to == was) return true;
+
+        // Without the maximized state the window has its own box again. That
+        // may be a snap from before it was maximized.
+        if (wasMaximized) Fullscreen::controller()->setFullscreenMode(w, Fullscreen::FSMODE_NONE);
+        const auto lo = t->minSize().value_or(Vector2D{}), hi = t->maxSize().value_or(Vector2D{});
+        const auto current = t->position(), here = room(w, from);
+        const auto zone = zoneOf(t, from);
+        CBox before = current, space = here;
+        if (const auto saved = snapped(t)) {
+            before = saved->before;
+            space = saved->room;
+        } else if (zone) {
+            // Already in place when we first saw it. Give it a size of its own.
+            const Vector2D size = here.size() * .6;
+            before = settle(full, {here.pos() + (here.size() - size) / 2, size}, here, lo, hi);
+        }
+
+        if (to != from) {
+            const auto moved = Config::Actions::moveToWorkspace(to->m_activeWorkspace, false, w);
+            if (!moved || w->m_monitor != to || !eligible(t)) return true;
+        }
+        // Hyprland keeps one maximized window per workspace and shrinks the
+        // last one for the next. Fill the screen instead and leave it be.
+        const bool fill = next.to.maximized && Fullscreen::controller()->hasFullscreen(to->m_activeWorkspace);
+        if (fill || !next.to.maximized || to != from) {
+            const auto there = room(w, to);
+            if (const auto target = fill ? std::optional{full} : next.to.maximized ? zone : next.to.zone) {
+                const auto work = to->logicalBoxMinusReserved().round();
+                g_layoutManager->setTargetGeom(settle(*target, clientBox(w, target->in(work)), there, lo, hi), t);
+                remember(t, *target, before, space);
+            } else {
+                g_layoutManager->setTargetGeom(zone ? carry(before, space, there, lo) : carry(current, here, there, lo), t);
+                forget(w);
+            }
+        }
+        if (next.to.maximized && !fill) Fullscreen::controller()->setFullscreenMode(w, Fullscreen::FSMODE_MAXIMIZED);
+
+        // Raising a window can hand the focus to whatever is under the pointer.
+        // The next press is meant for this window, so focus it last.
+        (void)Config::Actions::alterZOrder("top", w);
+        if (Desktop::focusState()->window() != w)
+            Desktop::focusState()->fullWindowFocus(w, Desktop::FOCUS_REASON_KEYBIND);
+        // Hyprland's own setting decides whether the pointer comes along.
+        if (!inside(t->position(), g_pInputManager->getMouseCoordsInternal())) w->warpCursor();
+        return true;
+    }
 };
 
 std::unique_ptr<OmaWinSnap> plugin;
+
+// hl.plugin.omawinsnap.move("left") from Lua. True if a window took the key.
+int luaMove(lua_State* L) {
+    const char* name = lua_tostring(L, 1);
+    const auto dir = direction(name ? name : "");
+    lua_pushboolean(L, plugin && dir && plugin->press(*dir));
+    return 1;
+}
 }
 
 APICALL EXPORT std::string PLUGIN_API_VERSION() { return HYPRLAND_API_VERSION; }
-APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE) {
+APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     if (std::string_view(__hyprland_api_get_hash()) != __hyprland_api_get_client_hash())
         throw std::runtime_error("OmaWinSnap needs a rebuild for this Hyprland version");
     plugin = std::make_unique<OmaWinSnap>();
-    return {"OmaWinSnap", "Snap floating windows to edges, corners and layouts", "Local", "1.0"};
+    HyprlandAPI::addLuaFunction(handle, "omawinsnap", "move", luaMove);
+    return {"OmaWinSnap", "Snap floating windows with the mouse or the arrow keys", "Local", "2.0"};
 }
 APICALL EXPORT void PLUGIN_EXIT() {
     if (plugin) plugin->clear();
